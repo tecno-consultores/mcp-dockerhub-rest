@@ -49,8 +49,8 @@ const localNodeModules = process.env.SMOKE_LOCAL_NODE_MODULES || "";
 const pkg = `@sinfallas/mcp-dockerhub-rest@${process.env.PKG_TAG || "latest"}`;
 const dummySecret = "dckr_" + "pat_" + "SmokeDummySecret0123456789";
 
-let cliBin = "npx";
-let cliPrefixArgs = ["--yes", pkg];
+let cliBin = "";
+let cliPrefixArgs = [];
 let tempStageDir = "";
 
 if (localTgz) {
@@ -67,6 +67,27 @@ if (localTgz) {
   }
   cliBin = process.execPath;
   cliPrefixArgs = [path.join(extractedPkgDir, "dist", "cli.js")];
+} else {
+  tempStageDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-dh-smoke-npm-"));
+  fs.writeFileSync(path.join(tempStageDir, "package.json"), JSON.stringify({ name: "smoke-runner", private: true }));
+  execFileSync("pnpm", ["add", "--ignore-scripts", pkg], {
+    cwd: tempStageDir,
+    stdio: "pipe",
+    timeout: 120_000,
+    env: {
+      ...process.env,
+      pnpm_config_store_dir: "/tmp/.pnpm-store",
+      pnpm_config_manage_package_manager_versions: "false",
+    },
+  });
+  const installedPkgDir = path.join(tempStageDir, "node_modules", "@sinfallas", "mcp-dockerhub-rest");
+  for (const forbidden of ["specs", "tests", ".env"]) {
+    if (fs.existsSync(path.join(installedPkgDir, forbidden))) {
+      throw new Error(`Published npm package contains forbidden path: ${forbidden}`);
+    }
+  }
+  cliBin = path.join(tempStageDir, "node_modules", ".bin", "mcp-dockerhub-rest");
+  cliPrefixArgs = [];
 }
 
 function runCli(args, envExtra = {}) {
