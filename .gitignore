@@ -20,6 +20,22 @@ coverage/
 reports/
 .stryker-tmp/
 *.tgz
+*.log
+*.tmp
+*.bak
+
+# Secrets, local environment files, keys & runtime compliance outputs (SEC-06 / SEC-10)
 .env
-.env.local
-.env.deploy
+.env.*
+!.env.example
+.npmrc.local
+*.pem
+*.key
+*.p12
+*.sarif
+*.sarif.sha256
+*.ndjson
+accounts.yaml
+accounts.json
+rbac.yaml
+rbac.json
