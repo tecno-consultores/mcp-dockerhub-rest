@@ -84,7 +84,7 @@ Docker Hub retiró definitivamente el 11 de diciembre de 2023 las rutas heredada
 | 14 | `hub_compare_tags` | Tags & OCI | `sre-ro` | Read | `T / F / T` |
 | 15 | `hub_delete_tag_plan` | Tags & Prune | `release-ops` | Safe Plan (`D1`–`D3`,`D8`) | `T / F / T` |
 | 16 | `hub_prune_tags_plan` | Tags & Prune | `release-ops` | Safe Plan (`D1`–`D3`,`D8`) | `T / F / T` |
-| 17 | `hub_inspect_safe_plan` | Safe Mode | `sre-ro` | Read | `T / F / T` |
+| 17 | `hub_inspect_safe_plan` | Safe Mode | `release-ops` | Read | `T / F / T` |
 | 18 | `hub_execute_safe_plan` | Safe Mode | `release-ops` | Execute Signed Plan | `F / T / F` |
 | 19 | `hub_get_immutable_tags` | Immutable Tags | `sre-ro` | Read | `T / F / T` |
 | 20 | `hub_verify_immutable_tags` | Immutable Tags | `sre-ro` | Read (Dry-Run API) | `T / F / T` |
@@ -93,11 +93,11 @@ Docker Hub retiró definitivamente el 11 de diciembre de 2023 las rutas heredada
 | 23 | `hub_get_webhook_history` | Webhooks | `sre-ro` | Read | `T / F / T` |
 | 24 | `hub_create_webhook` | Webhooks | `release-ops` | Write (`HTTPS` + SSRF) | `F / F / F` |
 | 25 | `hub_delete_webhook_plan` | Webhooks | `release-ops` | Safe Plan | `T / F / T` |
-| 26 | `hub_list_access_tokens` | Tokens & Orgs | `sre-ro` | Read (Redacted) | `T / F / T` |
+| 26 | `hub_list_access_tokens` | Tokens & Orgs | `admin-ops` | Read (Redacted) | `T / F / T` |
 | 27 | `hub_create_access_token` | Tokens & Orgs | `admin-ops` | Write (`D6`) | `F / F / F` |
 | 28 | `hub_revoke_access_token_plan` | Tokens & Orgs | `admin-ops` | Safe Plan (`D6`,`D7`) | `T / F / T` |
-| 29 | `hub_list_org_groups` | Tokens & Orgs | `sre-ro` | Read | `T / F / T` |
-| 30 | `hub_list_org_members` | Tokens & Orgs | `sre-ro` | Read | `T / F / T` |
+| 29 | `hub_list_org_groups` | Tokens & Orgs | `admin-ops` | Read | `T / F / T` |
+| 30 | `hub_list_org_members` | Tokens & Orgs | `admin-ops` | Read | `T / F / T` |
 | 31 | `hub_manage_repo_group_access` | Tokens & Orgs | `admin-ops` | Write (`D6`) | `F / F / T` |
 | 32 | `hub_list_audit_logs` | SecOps & Audit | `sre-ro` | Read | `T / F / T` |
 | 33 | `hub_audit_security_posture` | SecOps & Audit | `sre-ro` | Read (`HUB-SEC-001..016`) | `T / F / T` |

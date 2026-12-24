@@ -50,6 +50,7 @@ export interface PaginateOptions {
   readonly limit?: number;
   readonly pageSize?: number;
   readonly query?: QueryParams;
+  readonly authRequired?: boolean;
 }
 
 export interface PaginatedResult<T> {
@@ -252,7 +253,7 @@ export class HubClient {
     const state = { items: [] as T[], totalCount: 0, page: 0, hasMore: false };
     while (state.items.length < limit) {
       state.page += 1;
-      const payload = await this.fetchPage<T>(endpointPath, state.page, pageSize, options.query);
+      const payload = await this.fetchPage<T>(endpointPath, state.page, pageSize, options);
       if (!this.consumePage(state, payload, limit)) break;
     }
     return buildPaginatedResult(state.items, state.totalCount, state.hasMore, state.page);
@@ -274,10 +275,11 @@ export class HubClient {
     endpointPath: string,
     page: number,
     pageSize: number,
-    query?: QueryParams
+    options: PaginateOptions
   ): Promise<HubPagePayload<T>> {
     return this.get<HubPagePayload<T>>(endpointPath, {
-      query: { ...query, page, page_size: pageSize },
+      query: { ...options.query, page, page_size: pageSize },
+      ...definedFields({ authRequired: options.authRequired }),
     });
   }
 
