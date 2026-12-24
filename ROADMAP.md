@@ -9,15 +9,15 @@
 
 | Milestone | Wave Name | Priority | Status | Progress |
 | :--- | :--- | :---: | :---: | :---: |
-| **Milestone 0** | Wave 0 (`v0.1.0-spec`) — Enterprise Governance & EARS Specifications | P0 | 🚧 In Progress | 66% |
-| **Milestone 1** | Wave 1 (`v0.1.0`) — Foundation, Security Core & Dual Hub/OCI Client | P1 | ⏳ Pending | 0% |
+| **Milestone 0** | Wave 0 (`v0.1.0-spec`) — Enterprise Governance & EARS Specifications | P0 | ✅ Completed | 100% |
+| **Milestone 1** | Wave 1 (`v0.1.0`) — Foundation, Security Core & Dual Hub/OCI Client | P1 | 🚧 In Progress | 0% |
 | **Milestone 2** | Wave 2 (`v0.2.0`) — Guardrails `D1`–`D8`, Hybrid Safe Mode, 36 Tools & SecOps | P1 | ⏳ Pending | 0% |
 | **Milestone 3** | Wave 3 (`v1.0.0` GA) — Hardened Streamable HTTP, CLI, Lab & Publishing | P2 | ⏳ Pending | 0% |
 
-## Milestone 0: Wave 0 (`v0.1.0-spec`) — Enterprise Governance & EARS Specifications *(In Progress — Ready for Operator Review)*
+## Milestone 0: Wave 0 (`v0.1.0-spec`) — Enterprise Governance & EARS Specifications *(Completed)*
 - [x] Repository bootstrap (`tecno-consultores/mcp-dockerhub-rest`, MIT), QA-11X Enterprise governance (`.qa-11x.json` v3, `AGENTS.md`, FINOS CALM 1.2, ADR-0001, `CODEOWNERS`, layer boundaries).
-- [x] Complete Docker Hub API v2 + OCI Registry v2 specification suite in `specs/` (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-026`, `Status: DRAFT`).
-- [ ] Operator design ratification (`Status: DRAFT -> APPROVED`) to unlock Wave 1 implementation.
+- [x] Complete Docker Hub API v2 + OCI Registry v2 specification suite in `specs/` (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-026`, `Status: APPROVED`).
+- [x] Operator design ratification (`Status: DRAFT -> APPROVED`) and `session_flight_recorder` anchoring (`2026-12-24`).
 
 ## Milestone 1: Wave 1 (`v0.1.0`) — Foundation, Security Core & Dual Hub/OCI Client *(Planned)*
 - [ ] TypeScript strict scaffold (`Node >= 20.19.0`), Rule Zero non-root Docker QA harness (`Makefile`, `docker-compose.qa.yml`, ESLint, Vitest, Stryker, Trivy).

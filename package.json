@@ -1,0 +1,98 @@
+{
+  "name": "@sinfallas/mcp-dockerhub-rest",
+  "version": "0.1.0",
+  "mcpName": "io.github.tecno-consultores/mcp-dockerhub-rest",
+  "description": "Zero-trust standalone Model Context Protocol (MCP) server and agent-first CLI for Docker Hub REST API v2 and OCI Registry v2 with D1-D8 guardrails, HMAC Hybrid Safe Mode, Ops-11X N-1 verification, and SARIF 2.1.0 export.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "docker-hub",
+    "docker",
+    "oci-registry",
+    "container-registry",
+    "rest-api",
+    "sre",
+    "secops",
+    "zero-trust",
+    "safe-mode",
+    "sarif",
+    "mcp-server",
+    "claude",
+    "cursor",
+    "antigravity",
+    "windsurf",
+    "vscode",
+    "codex",
+    "gemini-cli"
+  ],
+  "homepage": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tecno-consultores/mcp-dockerhub-rest.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tecno-consultores/mcp-dockerhub-rest/issues"
+  },
+  "author": "Tecno Consultores <sinfallas@gmail.com>",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "mcp-dockerhub-rest": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "assets/SKILL.md",
+    "schemas/dockerhub-endpoints-v2.json",
+    "README.md",
+    "README.es.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "CHANGELOG.es.md"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "prepublishOnly": "pnpm run build",
+    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
+    "lint": "eslint \"src/**/*.ts\" \"tests/**/*.ts\" --max-warnings 0",
+    "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.ts\" \"*.{json,mjs,ts,yml,yaml}\" \".github/workflows/*.yml\"",
+    "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.ts\" \"*.{json,mjs,ts,yml,yaml}\" \".github/workflows/*.yml\"",
+    "test": "pnpm run build && vitest run",
+    "test:unit": "pnpm run build && vitest run --coverage",
+    "test:mutation": "stryker run",
+    "pack:check": "pnpm pack --dry-run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "undici": "^7.16.0",
+    "yaml": "^2.7.1",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.2",
+    "@stryker-mutator/core": "^9.0.1",
+    "@stryker-mutator/vitest-runner": "^9.0.1",
+    "@types/node": "^22.19.0",
+    "@vitest/coverage-v8": "^3.2.4",
+    "eslint": "^9.39.2",
+    "eslint-plugin-security": "^3.0.1",
+    "eslint-plugin-sonarjs": "^3.0.6",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.49.0",
+    "vitest": "^3.2.4"
+  }
+}

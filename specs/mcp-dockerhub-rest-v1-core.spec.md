@@ -4,7 +4,7 @@
 # Feature Spec: `@sinfallas/mcp-dockerhub-rest` v1 — Servidor MCP Zero-Trust y CLI Agent-First para Docker Hub API v2 y OCI Registry v2
 
 - **Spec-ID:** `SPEC-MCP-DOCKERHUB-V1-CORE`
-- **Status:** `DRAFT`
+- **Status:** `APPROVED`
 - **Origin:** `FORWARD`
 - **Scope:** `src/`, `bin/`, `schemas/`, `architecture/`, `package.json`, `server.json`, `scripts/publicar-mcp.sh`, `tests/`
 - **Updated:** `2026-12-24`
@@ -13,7 +13,7 @@
 - **Ecosystem Alignment:** Familia `Ops-11X` (hermano *standalone* zero-trust de `@sinfallas/mcp-proxmox-rest`, `@sinfallas/mcp-mikrotik-rest` y `@sinfallas/mcp-nginx-proxy-manager`; `0` acoplamiento de código con `ops-11x` o `qa-11x`)
 
 > [!NOTE]
-> **Fase Ola 0 (`Status: DRAFT`):** Este documento constituye la línea base de requisitos EARS (`REQ-001`..`REQ-024`) para revisión y aprobación del operador antes de iniciar la implementación en Ola 1. Ningún código de producción se certificará hasta promover este documento de `DRAFT` a `APPROVED` y anclar `spec_path: "specs/mcp-dockerhub-rest-v1-core.spec.md"` en `session_flight_recorder`.
+> **Especificación Aprobada (`Status: APPROVED`):** Requisitos EARS (`REQ-001`..`REQ-026`) ratificados por el operador el `2026-12-24` y anclados en `session_flight_recorder` (`spec_path: "specs/mcp-dockerhub-rest-v1-core.spec.md"`). Cierre de Ola 0 completado; habilitada la implementación secuencial Olas 1–3.
 
 ---
 

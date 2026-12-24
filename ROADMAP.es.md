@@ -9,15 +9,15 @@
 
 | Hito | Ola | Prioridad | Estado | Progreso |
 | :--- | :--- | :---: | :---: | :---: |
-| **Hito 0** | Ola 0 (`v0.1.0-spec`) — Gobernanza Enterprise y Especificaciones EARS | P0 | 🚧 En Progreso | 66% |
-| **Hito 1** | Ola 1 (`v0.1.0`) — Fundaciones, Núcleo de Seguridad y Cliente Dual Hub/OCI | P1 | ⏳ Pendiente | 0% |
+| **Hito 0** | Ola 0 (`v0.1.0-spec`) — Gobernanza Enterprise y Especificaciones EARS | P0 | ✅ Completado | 100% |
+| **Hito 1** | Ola 1 (`v0.1.0`) — Fundaciones, Núcleo de Seguridad y Cliente Dual Hub/OCI | P1 | 🚧 En Progreso | 0% |
 | **Hito 2** | Ola 2 (`v0.2.0`) — Guardrails `D1`–`D8`, Hybrid Safe Mode, 36 Tools y SecOps | P1 | ⏳ Pendiente | 0% |
 | **Hito 3** | Ola 3 (`v1.0.0` GA) — HTTP Streamable, CLI, Laboratorio y Publicación | P2 | ⏳ Pendiente | 0% |
 
-## Hito 0: Ola 0 (`v0.1.0-spec`) — Gobernanza Enterprise y Especificaciones EARS *(En Progreso — Lista para Revisión del Operador)*
+## Hito 0: Ola 0 (`v0.1.0-spec`) — Gobernanza Enterprise y Especificaciones EARS *(Completado)*
 - [x] Bootstrap del repositorio (`tecno-consultores/mcp-dockerhub-rest`, MIT), gobernanza QA-11X Enterprise (`.qa-11x.json` v3, `AGENTS.md`, FINOS CALM 1.2, ADR-0001, `CODEOWNERS`, fronteras de módulos).
-- [x] Suite completa de especificaciones Docker Hub API v2 + OCI Registry v2 en `specs/` (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-026`, `Status: DRAFT`).
-- [ ] Ratificación del diseño por el operador (`Status: DRAFT -> APPROVED`) para iniciar Ola 1.
+- [x] Suite completa de especificaciones Docker Hub API v2 + OCI Registry v2 en `specs/` (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-026`, `Status: APPROVED`).
+- [x] Ratificación del diseño por el operador (`Status: DRAFT -> APPROVED`) y anclaje en `session_flight_recorder` (`2026-12-24`).
 
 ## Hito 1: Ola 1 (`v0.1.0`) — Fundaciones, Núcleo de Seguridad y Cliente Dual Hub/OCI *(Planificada)*
 - [ ] Andamiaje TypeScript estricto (`Node >= 20.19.0`) y entorno Docker QA Rule Zero no-root (`Makefile`, `docker-compose.qa.yml`, ESLint, Vitest, Stryker, Trivy).
