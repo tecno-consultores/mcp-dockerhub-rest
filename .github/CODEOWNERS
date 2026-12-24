@@ -1,0 +1,5 @@
+# Default code owners for mcp-dockerhub-rest
+* @tecno-consultores
+/.agents/ @tecno-consultores
+/.github/ @tecno-consultores
+/specs/ @tecno-consultores

@@ -1,0 +1,26 @@
+{
+  "rules_sets": [
+    {
+      "kind": "independence",
+      "modules": [
+        "src",
+        "scripts",
+        "architecture",
+        "specs"
+      ]
+    },
+    {
+      "kind": "forbidden",
+      "rules": [
+        {
+          "source": "src",
+          "forbidden": [
+            "scripts",
+            "architecture",
+            "specs"
+          ]
+        }
+      ]
+    }
+  ]
+}
