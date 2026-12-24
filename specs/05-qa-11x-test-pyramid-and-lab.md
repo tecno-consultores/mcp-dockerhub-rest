@@ -3,7 +3,7 @@
 
 # Spec 05: Pirámide de Pruebas QA-11X Enterprise y Plan de Laboratorio Ground-Truth
 
-- **Relacionado con:** [mcp-dockerhub-rest-v1-core.spec.md](mcp-dockerhub-rest-v1-core.spec.md) · [TESTING.md](../TESTING.md)
+- **Relacionado con:** [mcp-dockerhub-rest-v1-core.spec.md](mcp-dockerhub-rest-v1-core.spec.md) · `TESTING.md`
 - **Regla Cero:** 100 % de linters, typechecks, suites unitarias/integración/mutación y escaneos se ejecutan dentro de Docker no-root efímero serializado (`QA_MAX_CONCURRENT_CONTAINERS=1`, `--rm --restart=no --cap-drop=ALL`, `--network none` offline).
 
 ---

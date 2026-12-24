@@ -3,7 +3,7 @@
 
 # Spec 04: Seguridad, Guardrails `D1`–`D8`, Hybrid Safe Mode y Contratos Ops-11X
 
-- **Relacionado con:** [mcp-dockerhub-rest-v1-core.spec.md](mcp-dockerhub-rest-v1-core.spec.md) · [architecture/mcp-dockerhub-rest.calm.json](../architecture/mcp-dockerhub-rest.calm.json)
+- **Relacionado con:** [mcp-dockerhub-rest-v1-core.spec.md](mcp-dockerhub-rest-v1-core.spec.md) · `architecture/mcp-dockerhub-rest.calm.json`
 - **Alineación:** 5 Leyes Constitucionales de `Ops-11X` + Controles STIG/OWASP de `QA-11X` (`SEC-06`, `SEC-09`, `SEC-10`, `SEC-17`).
 
 ---

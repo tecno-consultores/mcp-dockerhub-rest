@@ -19,6 +19,7 @@
     "src/client/circuitBreaker.ts",
     "src/client/rateLimiter.ts",
     "src/services/pruneService.ts",
+    "src/http/auth.ts",
     "src/mcp/outputEnvelope.ts"
   ],
   "incremental": true,

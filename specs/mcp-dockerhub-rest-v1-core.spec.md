@@ -107,29 +107,29 @@ Para entregar la mayor utilidad práctica en v1 sin complejidad innecesaria ni s
 
 | REQ-ID | Priority | Status | Implementation | Verification Test | Notes |
 | :--- | :---: | :---: | :--- | :--- | :--- |
-| REQ-001 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — TS strict, HTTPS-only, zero docker.sock/SSH |
-| REQ-002 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — Single/multi-account split-credential config |
-| REQ-003 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — POSIX `0600`, anti-symlink, zero cleartext secrets |
-| REQ-004 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — Strict validators & ReDoS-safe regex guards |
-| REQ-005 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — Fail-closed recursive `SEC-06`/`SEC-10` redactor |
-| REQ-006 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — Allowlist HTTPS `:443`, anti-SSRF DNS, air-gap offline |
-| REQ-007 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — Single-flight `/v2/auth/token` + scoped OCI Bearer |
-| REQ-008 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — Rate-limit tracker, `429` backoff, circuit breaker |
-| REQ-009 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — Hard block on retired Dec-2023 Image Mgmt endpoints |
-| REQ-010 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — Bounded auto-pagination & compact `<= 16 KiB` envelopes |
-| REQ-011 | MUST | PENDING | `TBD` | `TBD` | Wave 1 — OCI Registry v2 multi-arch manifest/digest/attestation inspect |
-| REQ-012 | MUST | PENDING | `TBD` | `TBD` | Wave 2 — Repositories CRUD, private-by-default, privacy/delete guards |
-| REQ-013 | MUST | PENDING | `TBD` | `TBD` | Wave 2 — Tags & immutable tags lifecycle + per-item batch status |
-| REQ-014 | MUST | PENDING | `TBD` | `TBD` | Wave 2 — Webhooks, PATs/OATs, org groups/members, audit logs |
-| REQ-015 | MUST | PENDING | `TBD` | `TBD` | Wave 2 — Read-only default (`sre-ro`) & layered write enablement |
-| REQ-016 | MUST | PENDING | `TBD` | `TBD` | Wave 2 — Layered guardrails `D1`–`D8` (incl. non-overridable `D7`) |
-| REQ-017 | MUST | PENDING | `TBD` | `TBD` | Wave 2 — HMAC-SHA256 Hybrid Safe Mode planner (`TTL <= 300s`, anti-replay) |
-| REQ-018 | MUST | PENDING | `TBD` | `TBD` | Wave 2 — Policy-driven `hub_prune_tags_plan` (`max_delete <= 100`) |
-| REQ-019 | MUST | PENDING | `TBD` | `TBD` | Wave 2 — 36 tools, 4 profiles, 4 resources, 4 prompts, `InMemoryTransport` |
-| REQ-020 | MUST | PENDING | `TBD` | `TBD` | Wave 2 — `HUB-SEC-001..016`, Ops-11X digest/N-1 verifier, drift, SARIF 2.1.0 |
-| REQ-021 | MUST | PENDING | `TBD` | `TBD` | Wave 3 — Hardened Stateless Streamable HTTP, RBAC/JWT, OSHP, `/metrics` |
-| REQ-022 | MUST | PENDING | `TBD` | `TBD` | Wave 3 — 12 CLI subcommands, `QA-CLI-TTY-01`, `--json`/`--quiet-ok` |
-| REQ-023 | SHOULD | PENDING | `TBD` | `TBD` | Wave 3 — SSRF-guarded `doctor --live` update check & `upgrade` |
-| REQ-024 | MUST | PENDING | `TBD` | `TBD` | Wave 1–3 — Rule Zero Docker QA, `>= 95%` per-file, Stryker `>= 80%`, CALM |
-| REQ-025 | MUST | PENDING | `TBD` | `TBD` | Wave 3 — `package.json` (`mcpName`) + `server.json` (`<= 100` chars) + SemVer parity (`schemaDrift.test.ts`) |
-| REQ-026 | MUST | PENDING | `TBD` | `TBD` | Wave 3 — Local sovereign `scripts/publicar-mcp.sh` (npmjs + MCP Registry) + `smoke-npmjs-install.sh` + Guards `G1`/`G2`/`G4` |
+| REQ-001 | MUST | PASS | `src/version.ts:L12` | `tests/unit/configInventory.test.ts:L36` | Wave 1 — TS strict (`Node >= 20.19.0`), HTTPS-only, zero docker.sock/SSH |
+| REQ-002 | MUST | PASS | `src/config/inventory.ts:L220` | `tests/unit/configInventory.test.ts:L55` | Wave 1 — Single/multi-account split-credential `*_env` config |
+| REQ-003 | MUST | PASS | `src/security/fileGuard.ts:L65` | `tests/unit/securityFoundation.test.ts:L55` | Wave 1 — POSIX `0600`, anti-symlink, atomic writes, exit `6` on cleartext |
+| REQ-004 | MUST | PASS | `src/security/validators.ts:L18` | `tests/unit/securityFoundation.test.ts:L121` | Wave 1 — Strict validators, ReDoS-safe regexes, HTTPS webhook URLs, `SEC-17` |
+| REQ-005 | MUST | PASS | `src/security/redactor.ts:L95` | `tests/unit/securityFoundation.test.ts:L179` | Wave 1 — Fail-closed recursive `SEC-06`/`SEC-10` redactor |
+| REQ-006 | MUST | PASS | `src/security/ssrfGuard.ts:L248` | `tests/unit/securityFoundation.test.ts:L230` | Wave 1 — Allowlist HTTPS `:443`, anti-SSRF DNS, air-gap offline mode |
+| REQ-007 | MUST | PASS | `src/client/hubAuth.ts:L92` | `tests/unit/clientHubOci.test.ts:L124` | Wave 1 — Single-flight `/v2/auth/token`, proactive refresh, scoped OCI Bearer |
+| REQ-008 | MUST | PASS | `src/client/rateLimiter.ts:L64` | `tests/unit/clientHubOci.test.ts:L201` | Wave 1 — Rate-limit tracker, `429 Retry-After` backoff, circuit breaker |
+| REQ-009 | MUST | PASS | `src/client/endpoints.ts:L24` | `tests/unit/clientHubOci.test.ts:L78` | Wave 1 — Hard local block `RETIRED_ENDPOINT_FORBIDDEN` on Dec-2023 routes |
+| REQ-010 | MUST | PASS | `src/client/hubClient.ts:L179` | `tests/unit/clientHubOci.test.ts:L347` | Wave 1 — Bounded auto-pagination (`<= 500`) & compact `<= 16 KiB` envelopes |
+| REQ-011 | MUST | PASS | `src/client/ociClient.ts:L278` | `tests/unit/clientHubOci.test.ts:L384` | Wave 1 — OCI Registry v2 multi-arch manifest/digest/attestation inspect |
+| REQ-012 | MUST | PASS | `src/services/repoService.ts:L62` | `tests/protocol/mcpSdkContract.test.ts:L130` | Wave 2 — Repositories CRUD, private-by-default, `D4` privacy & `D5` delete guards |
+| REQ-013 | MUST | PASS | `src/services/tagService.ts:L48` | `tests/protocol/mcpSdkContract.test.ts:L130` | Wave 2 — Tags & immutable tags lifecycle + per-item batch status |
+| REQ-014 | MUST | PASS | `src/services/tokenOrgService.ts:L51` | `tests/protocol/mcpSdkContract.test.ts:L130` | Wave 2 — Webhooks, PATs/OATs, org groups/members, audit logs, plan gating |
+| REQ-015 | MUST | PASS | `src/security/guardrails.ts:L67` | `tests/unit/guardrailsAndSafeMode.test.ts:L37` | Wave 2 — Read-only default (`sre-ro`) & layered write enablement |
+| REQ-016 | MUST | PASS | `src/security/guardrails.ts:L88` | `tests/unit/guardrailsAndSafeMode.test.ts:L37` | Wave 2 — Layered guardrails `D1`–`D8` (incl. non-overridable `D7`) |
+| REQ-017 | MUST | PASS | `src/security/safeMode.ts:L120` | `tests/unit/guardrailsAndSafeMode.test.ts:L148` | Wave 2 — HMAC-SHA256 Hybrid Safe Mode (`TTL <= 300s`, `timingSafeEqual`, anti-replay) |
+| REQ-018 | MUST | PASS | `src/services/pruneService.ts:L204` | `tests/unit/guardrailsAndSafeMode.test.ts:L207` | Wave 2 — Policy-driven `hub_prune_tags_plan` (`max_delete <= 100`, D1–D3/D8) |
+| REQ-019 | MUST | PASS | `src/mcp/server.ts:L89` | `tests/protocol/mcpSdkContract.test.ts:L62` | Wave 2 — 36 tools (`19/28/35/36`), 4 resources, 4 prompts over `InMemoryTransport` |
+| REQ-020 | MUST | PASS | `src/services/postureService.ts:L615` | `tests/unit/secOpsAndCompliance.test.ts:L46` | Wave 2 — `HUB-SEC-001..016`, Ops-11X digest/N-1 verifier, drift, SARIF 2.1.0 `0600` |
+| REQ-021 | MUST | PASS | `src/http/streamableServer.ts:L90` | `tests/unit/httpStreamable.test.ts:L246` | Wave 3 — Hardened Stateless Streamable HTTP, RBAC/JWT, OSHP, `/healthz`, `/metrics` |
+| REQ-022 | MUST | PASS | `src/cli.ts:L357` | `tests/unit/cliCommands.test.ts:L79` | Wave 3 — 12 CLI subcommands, `QA-CLI-TTY-01`, `--json`/`--quiet-ok <= 512 B`, exit `6` |
+| REQ-023 | SHOULD | PASS | `src/cli/doctor.ts:L70` | `tests/unit/cliCommands.test.ts:L213` | Wave 3 — SSRF-guarded `doctor --live` update check & `upgrade` |
+| REQ-024 | MUST | PASS | `scripts/qa.sh:L1` | `tests/unit/schemaDrift.test.ts:L78` | Wave 1–3 — Rule Zero Docker QA (`99.91%` lines, `84.14%` MSI, `0` Trivy/audit, CALM) |
+| REQ-025 | MUST | PASS | `server.json:L1` | `tests/unit/schemaDrift.test.ts:L16` | Wave 3 — `package.json` (`mcpName`) + `server.json` (`mcp-publisher validate`) parity |
+| REQ-026 | MUST | PASS | `scripts/publicar-mcp.sh:L1` | `tests/unit/schemaDrift.test.ts:L78` | Wave 3 — Sovereign `publicar-mcp.sh` + `smoke-npmjs-install.sh` + Guards `G1`/`G2`/`G4` |

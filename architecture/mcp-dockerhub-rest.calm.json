@@ -4,7 +4,7 @@
     {
       "qa-11x": {
         "standard": "QA-11X v3.24",
-        "version": "0.1.0-wave0",
+        "version": "1.0.0",
         "project": "mcp-dockerhub-rest",
         "tier": "enterprise",
         "owner": "Tecno Consultores"

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.tecno-consultores/mcp-dockerhub-rest",
+  "title": "Docker Hub MCP (Zero-Trust Registry & Safe Mode)",
+  "description": "Zero-trust MCP server for Docker Hub API v2 & OCI Registry v2 with Safe Mode pruning & SARIF.",
+  "version": "1.0.0",
+  "websiteUrl": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
+  "repository": {
+    "url": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@sinfallas/mcp-dockerhub-rest",
+      "version": "1.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve"
+        },
+        {
+          "type": "named",
+          "name": "--stdio"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "DOCKERHUB_USERNAME",
+          "description": "Docker Hub username or organization identifier",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "DOCKERHUB_TOKEN",
+          "description": "Docker Hub Personal Access Token (PAT) or Organization Access Token (OAT)",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "DOCKERHUB_INVENTORY_FILE",
+          "description": "Optional chmod 0600 YAML/JSON multi-account inventory path (*_env refs only)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "DOCKERHUB_DEFAULT_NAMESPACE",
+          "description": "Optional default Docker Hub namespace for repository operations",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "DOCKERHUB_PROFILE",
+          "description": "Scoped toolset profile: sre-ro (default), release-ops, admin-ops, or full",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "sre-ro"
+        },
+        {
+          "name": "DOCKERHUB_ALLOW_WRITES",
+          "description": "Global mutation gate (false by default; also requires per-account allow_writes: true)",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "false"
+        }
+      ]
+    }
+  ]
+}
