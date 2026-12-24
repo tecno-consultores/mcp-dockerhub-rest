@@ -16,7 +16,7 @@
 
 ## Hito 0: Ola 0 (`v0.1.0-spec`) — Gobernanza Enterprise y Especificaciones EARS *(En Progreso — Lista para Revisión del Operador)*
 - [x] Bootstrap del repositorio (`tecno-consultores/mcp-dockerhub-rest`, MIT), gobernanza QA-11X Enterprise (`.qa-11x.json` v3, `AGENTS.md`, FINOS CALM 1.2, ADR-0001, `CODEOWNERS`, fronteras de módulos).
-- [x] Suite completa de especificaciones Docker Hub API v2 + OCI Registry v2 en `specs/` (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-024`, `Status: DRAFT`).
+- [x] Suite completa de especificaciones Docker Hub API v2 + OCI Registry v2 en `specs/` (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-026`, `Status: DRAFT`).
 - [ ] Ratificación del diseño por el operador (`Status: DRAFT -> APPROVED`) para iniciar Ola 1.
 
 ## Hito 1: Ola 1 (`v0.1.0`) — Fundaciones, Núcleo de Seguridad y Cliente Dual Hub/OCI *(Planificada)*
@@ -32,4 +32,4 @@
 ## Hito 3: Ola 3 (`v1.0.0` GA) — HTTP Streamable Endurecido, CLI Agent-First, Verificación Live y Publicación *(Planificada)*
 - [ ] HTTP Streamable sin estado endurecido (`POST /mcp`, Static Bearer / RBAC YAML `0600` / JWT local `ES256`–`RS256`, cabeceras OWASP OSHP, allowlists Host/CIDR, `/healthz`, métricas Prometheus `/metrics`, log de auditoría NDJSON `0600`).
 - [ ] CLI completa *agent-first* (`serve`, `doctor`, `init-inventory`, `install-skill`, `mcp-config`, `export-compliance`, `repo`, `tag`, `prune`, `audit`, `upgrade`, `completion`) con protección `QA-CLI-TTY-01` y `--json` / `--quiet-ok`.
-- [ ] Stryker `MSI >= 80%`, Trivy `0` HIGH/CRITICAL, preparación para npmjs + Official MCP Registry, laboratorio dedicado `mcp-dockerhub-lab` y propuesta de entrega en `docs-11x/propuestas/`.
+- [ ] Stryker `MSI >= 80%`, Trivy `0` HIGH/CRITICAL, paridad de manifiestos `package.json` (`mcpName`) + `server.json` (`io.github.tecno-consultores/mcp-dockerhub-rest`, `description <= 100` chars, `schemaDrift.test.ts`), publicador local Docker no-root `scripts/publicar-mcp.sh` (`--dry-run` / `--registry`) + `scripts/smoke-npmjs-install.sh`, laboratorio dedicado `mcp-dockerhub-lab` y propuesta de entrega en `docs-11x/propuestas/`.

@@ -16,7 +16,7 @@
 
 ## Milestone 0: Wave 0 (`v0.1.0-spec`) — Enterprise Governance & EARS Specifications *(In Progress — Ready for Operator Review)*
 - [x] Repository bootstrap (`tecno-consultores/mcp-dockerhub-rest`, MIT), QA-11X Enterprise governance (`.qa-11x.json` v3, `AGENTS.md`, FINOS CALM 1.2, ADR-0001, `CODEOWNERS`, layer boundaries).
-- [x] Complete Docker Hub API v2 + OCI Registry v2 specification suite in `specs/` (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-024`, `Status: DRAFT`).
+- [x] Complete Docker Hub API v2 + OCI Registry v2 specification suite in `specs/` (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-026`, `Status: DRAFT`).
 - [ ] Operator design ratification (`Status: DRAFT -> APPROVED`) to unlock Wave 1 implementation.
 
 ## Milestone 1: Wave 1 (`v0.1.0`) — Foundation, Security Core & Dual Hub/OCI Client *(Planned)*
@@ -32,4 +32,4 @@
 ## Milestone 3: Wave 3 (`v1.0.0` GA) — Hardened Streamable HTTP, Agent-First CLI, Live Verification & Publishing *(Planned)*
 - [ ] Hardened Stateless Streamable HTTP (`POST /mcp`, Static Bearer / `0600` RBAC YAML / local `ES256`–`RS256` JWT, OWASP OSHP headers, Host/CIDR allowlists, `/healthz`, Prometheus `/metrics`, `0600` NDJSON audit log).
 - [ ] Full agent-first CLI (`serve`, `doctor`, `init-inventory`, `install-skill`, `mcp-config`, `export-compliance`, `repo`, `tag`, `prune`, `audit`, `upgrade`, `completion`) with `QA-CLI-TTY-01` anti-hang and `--json` / `--quiet-ok`.
-- [ ] Stryker `MSI >= 80%`, Trivy `0` HIGH/CRITICAL, npmjs + Official MCP Registry publication readiness, dedicated `mcp-dockerhub-lab` Ground-Truth Lab, and `docs-11x/propuestas/` handoff proposal.
+- [ ] Stryker `MSI >= 80%`, Trivy `0` HIGH/CRITICAL, `package.json` (`mcpName`) + `server.json` (`io.github.tecno-consultores/mcp-dockerhub-rest`, `description <= 100` chars) manifest parity (`schemaDrift.test.ts`), local non-root Docker `scripts/publicar-mcp.sh` (`--dry-run` / `--registry`) + `scripts/smoke-npmjs-install.sh`, dedicated `mcp-dockerhub-lab` Ground-Truth Lab, and `docs-11x/propuestas/` handoff proposal.

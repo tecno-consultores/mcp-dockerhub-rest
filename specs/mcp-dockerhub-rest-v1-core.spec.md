@@ -6,7 +6,7 @@
 - **Spec-ID:** `SPEC-MCP-DOCKERHUB-V1-CORE`
 - **Status:** `DRAFT`
 - **Origin:** `FORWARD`
-- **Scope:** `src/`, `bin/`, `schemas/`, `architecture/`, `tests/`
+- **Scope:** `src/`, `bin/`, `schemas/`, `architecture/`, `package.json`, `server.json`, `scripts/publicar-mcp.sh`, `tests/`
 - **Updated:** `2026-12-24`
 - **Repository:** `tecno-consultores/mcp-dockerhub-rest` (`MIT`, público)
 - **Package:** `@sinfallas/mcp-dockerhub-rest` (`Node.js >= 20.19.0`, TypeScript estricto, distribución `npmjs` + Official MCP Registry)
@@ -70,6 +70,11 @@
 - **REQ-023** `[SHOULD]` (`Optional`): DONDE se ejecute `doctor --live` o `upgrade`, EL SISTEMA DEBE soportar comprobación de actualizaciones SSRF-safe contra `registry.npmjs.org` (`HTTPS :443`, cuerpo `<= 64 KiB`, DNS público, omisión limpia en `--offline` / `DOCKERHUB_OFFLINE=true`) y sincronización opcional de `SKILL.md` sin mutar credenciales.
 - **REQ-024** `[MUST]` (`Ubiquitous`): EL SISTEMA DEBE ejecutar todas las puertas de calidad Enterprise QA-11X exclusivamente dentro de Docker no-root efímero serializado (`--rm --restart=no --cap-drop=ALL --network none` para suites offline), garantizando `0` advertencias ESLint, complejidad ciclomática `CC <= 5`, cognitiva `<= 5`, `max-params <= 4`, `max-depth <= 3`, cobertura `>= 95%` por archivo (`perFile: true`), mutación Stryker `MSI >= 80%`, `0` hallazgos HIGH/CRITICAL en Trivy/`pnpm audit`, y modelo FINOS CALM válido.
 
+### 1.6 Empaquetado `npmjs`, Official MCP Registry y Publicación Soberana (`Wave 3`)
+
+- **REQ-025** `[MUST]` (`Ubiquitous`): EL SISTEMA DEBE mantener paridad exacta de versión SemVer y metadatos de registro entre `package.json` (`"name": "@sinfallas/mcp-dockerhub-rest"`, `"mcpName": "io.github.tecno-consultores/mcp-dockerhub-rest"`, `"publishConfig": { "access": "public" }`, `"bin": { "mcp-dockerhub-rest": "dist/cli.js" }`), `server.json` (`$schema` `2025-12-11/server.schema.json`, `name: "io.github.tecno-consultores/mcp-dockerhub-rest"`, `description <= 100` caracteres, `packages[0]` `registryType: "npm"`, `transport.type: "stdio"`, `packageArguments: ["serve", "--stdio"]` y variables de entorno declaradas con `isSecret: true` en `DOCKERHUB_TOKEN`), `architecture/mcp-dockerhub-rest.calm.json` y `dist/cli.js --version`, verificada automáticamente por `tests/unit/schemaDrift.test.ts`; la lista `"files"` de `package.json` DEBE excluir estrictamente `specs/`, `tests/`, `.env*` y artefactos internos.
+- **REQ-026** `[MUST]` (`Ubiquitous`): EL SISTEMA DEBE proporcionar un publicador soberano local en Docker no-root (`scripts/publicar-mcp.sh` con banderas `--dry-run`, `--registry` y `--registry-only`, imagen base pineada `@sha256:` y binario `mcp-publisher` verificado por SHA-256 para `amd64`/`arm64`) y un verificador limpio de instalación (`scripts/smoke-npmjs-install.sh`), cumpliendo las guardas pre-release `G1` (`## [Unreleased]` activo en `CHANGELOG.{md,es.md}`), `G2` (`pnpm pack` + inspección de tarball) y `G4` (escaneo total de secretos sobre `git ls-files`), manteniendo los workflows de GitHub Actions estrictamente en solo lectura (`permissions: contents: read`, cero publicación automática desde la nube).
+
 ---
 
 ## 2. Out of Scope (Anti-YAGNI — Excluido de v1)
@@ -82,6 +87,7 @@ Para entregar la mayor utilidad práctica en v1 sin complejidad innecesaria ni s
 4. **Provisionamiento SCIM 2.0, facturación/suscripciones de Docker Business y Docker Scout GraphQL:** fuera de v1 por depender de licencias corporativas específicas y esquemas volátiles.
 5. **Automated Builds heredados de Docker Hub** y acceso directo a `~/.docker/config.json` o `/var/run/docker.sock`.
 6. **Descarga o ejecución de contenedores locales** desde el servidor MCP (`OPS-RULE-ZERO`).
+7. **Publicación automática en CI/CD en la nube e imagen runtime en Docker Hub para el propio servidor MCP:** siguiendo la política `npmjs`-only de los Fleet MCPs de Ops-11X (`mcp-proxmox-rest`, `mcp-mikrotik-rest`, `mcp-nginx-proxy-manager`), la distribución es exclusivamente `npmjs` + Official MCP Registry + GitHub Releases ejecutada localmente vía `scripts/publicar-mcp.sh`.
 
 ---
 
@@ -125,3 +131,5 @@ Para entregar la mayor utilidad práctica en v1 sin complejidad innecesaria ni s
 | REQ-022 | MUST | PENDING | `TBD` | `TBD` | Wave 3 — 12 CLI subcommands, `QA-CLI-TTY-01`, `--json`/`--quiet-ok` |
 | REQ-023 | SHOULD | PENDING | `TBD` | `TBD` | Wave 3 — SSRF-guarded `doctor --live` update check & `upgrade` |
 | REQ-024 | MUST | PENDING | `TBD` | `TBD` | Wave 1–3 — Rule Zero Docker QA, `>= 95%` per-file, Stryker `>= 80%`, CALM |
+| REQ-025 | MUST | PENDING | `TBD` | `TBD` | Wave 3 — `package.json` (`mcpName`) + `server.json` (`<= 100` chars) + SemVer parity (`schemaDrift.test.ts`) |
+| REQ-026 | MUST | PENDING | `TBD` | `TBD` | Wave 3 — Local sovereign `scripts/publicar-mcp.sh` (npmjs + MCP Registry) + `smoke-npmjs-install.sh` + Guards `G1`/`G2`/`G4` |

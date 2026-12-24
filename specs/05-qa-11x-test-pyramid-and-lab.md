@@ -42,3 +42,76 @@ Siguiendo la paridad exacta con `mcp-proxmox-lab`, `mcp-mikrotik-lab` y `myapt-l
 4. **Escenario D (Adversarial `D5`/`D6`/`D7` & SSRF):** Bloqueo de borrado de repositorio sin `DOCKERHUB_ALLOW_REPO_DELETE`, bloqueo no anulable de auto-revocación de token (`D7`), bloqueo de webhook apuntando a `http://169.254.169.254` / `127.0.0.1`, y bloqueo de rutas retiradas Dec-2023.
 5. **Escenario E (Degraded / Rate-Limit / Circuit Breaker):** Respuestas `429 Retry-After`, expiración concurrente de JWT (single-flight), `503` consecutivo abriendo el *circuit breaker*, y degradación limpia `PLAN_FEATURE_UNAVAILABLE` en cuenta Personal consultando `auditlogs`.
 6. **Escenario F (Hardened Streamable HTTP & `SEC-17`):** `POST /mcp` sin token (`401`), scope RBAC insuficiente (`403`), cuerpo `> 256 KiB` (`413`), cabeceras OWASP OSHP, neutralización Unicode/prompt injection en descripciones de repositorios públicos (`SEC-17`) y redacción total `SEC-06` en log NDJSON `0600`.
+
+---
+
+## 4. Contrato de Empaquetado y Publicación (`npmjs` + Official MCP Registry)
+
+Siguiendo la Matriz de Distribución de Ops-11X (`npmjs`-only para Fleet MCPs, con paridad exacta respecto a `@sinfallas/mcp-nginx-proxy-manager`, `@sinfallas/mcp-proxmox-rest` y `@sinfallas/mcp-mikrotik-rest`):
+
+### 4.1 Contrato de `package.json` (npmjs)
+- `"name": "@sinfallas/mcp-dockerhub-rest"`
+- `"mcpName": "io.github.tecno-consultores/mcp-dockerhub-rest"` *(requerido por Official MCP Registry para validar propiedad del paquete npm)*
+- `"publishConfig": { "access": "public" }`
+- `"type": "module"`, `"engines": { "node": ">=20.19.0" }`, `"bin": { "mcp-dockerhub-rest": "dist/cli.js" }`
+- `"files"` (allowlist estricta — **jamás** incluir `specs/`, `tests/`, `.env*`, `reports/` ni fixtures):
+  ```json
+  [
+    "dist",
+    "assets/SKILL.md",
+    "schemas/dockerhub-endpoints-v2.json",
+    "README.md",
+    "README.es.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "CHANGELOG.es.md"
+  ]
+  ```
+
+### 4.2 Contrato de `server.json` (Official MCP Registry)
+Debe cumplir `$schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json"` con **`description <= 100` caracteres** y paridad exacta de versión frente a `package.json`, `architecture/mcp-dockerhub-rest.calm.json` y `dist/cli.js --version`:
+
+```json
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.tecno-consultores/mcp-dockerhub-rest",
+  "title": "Docker Hub MCP (Zero-Trust Registry & Safe Mode)",
+  "description": "Zero-trust MCP server for Docker Hub API v2 & OCI Registry v2 with Safe Mode pruning & SARIF.",
+  "version": "1.0.0",
+  "websiteUrl": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
+  "repository": {
+    "url": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@sinfallas/mcp-dockerhub-rest",
+      "version": "1.0.0",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "positional", "value": "serve" },
+        { "type": "named", "name": "--stdio" }
+      ],
+      "environmentVariables": [
+        { "name": "DOCKERHUB_USERNAME", "description": "Docker Hub username or organization identifier", "isRequired": false, "isSecret": false },
+        { "name": "DOCKERHUB_TOKEN", "description": "Docker Hub Personal Access Token (PAT) or Organization Access Token (OAT)", "isRequired": false, "isSecret": true },
+        { "name": "DOCKERHUB_INVENTORY_FILE", "description": "Optional chmod 0600 YAML/JSON multi-account inventory path (*_env refs only)", "isRequired": false, "isSecret": false },
+        { "name": "DOCKERHUB_DEFAULT_NAMESPACE", "description": "Optional default Docker Hub namespace for repository operations", "isRequired": false, "isSecret": false },
+        { "name": "DOCKERHUB_PROFILE", "description": "Scoped toolset profile: sre-ro (default), release-ops, admin-ops, or full", "isRequired": false, "isSecret": false, "default": "sre-ro" },
+        { "name": "DOCKERHUB_ALLOW_WRITES", "description": "Global mutation gate (false by default; also requires per-account allow_writes: true)", "isRequired": false, "isSecret": false, "default": "false" }
+      ]
+    }
+  ]
+}
+```
+
+### 4.3 Publicación Soberana Local (`scripts/publicar-mcp.sh` + Guardas `G1`/`G2`/`G4`)
+1. **Cero publicación en GitHub Actions:** CI ejecuta solo verificación en solo lectura (`permissions: contents: read`).
+2. **Script local en Docker no-root:** `scripts/publicar-mcp.sh [--dry-run] [--registry] [--registry-only]` ejecutado sobre imagen base pineada `@sha256:` con binario `mcp-publisher` verificado por SHA-256 (`amd64`/`arm64`).
+3. **Verificación obligatoria antes de publicar:**
+   - **Paridad de manifiestos:** `package.json` == `server.json.version` == `server.json.packages[0].version` == `architecture/mcp-dockerhub-rest.calm.json` == `dist/cli.js --version` (`tests/unit/schemaDrift.test.ts`).
+   - **Guarda `G1`:** Preservar `## [Unreleased]` encima del nuevo release en `CHANGELOG.md` y `CHANGELOG.es.md`.
+   - **Guarda `G2`:** `pnpm pack` limpio + prueba de instalación en limpio (`scripts/smoke-npmjs-install.sh`) verificando `dist/cli.js --version`, `doctor --offline --json` y `0` archivos `.env`/`specs/`/`tests/` en el tarball.
+   - **Guarda `G4`:** Escaneo de secretos `./scripts/verificar-secretos.sh` sobre `git ls-files` (`0` hallazgos).
+   - **Secuencia de publicación:** (1) `mygit release plan/notes/tag`, (2) `git push` tras aprobación humana, (3) `./scripts/publicar-mcp.sh --dry-run`, (4) `./scripts/publicar-mcp.sh --registry` (publica en `npmjs.org` con 2FA/token granular y registra `server.json` en `registry.modelcontextprotocol.io`), (5) `./scripts/smoke-npmjs-install.sh`.

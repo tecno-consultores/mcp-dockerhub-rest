@@ -8,6 +8,7 @@
 **Zero-trust standalone Model Context Protocol (MCP) server and agent-first CLI for Docker Hub REST API v2 & OCI Registry v2 — part of the Ops-11X Sovereign Infrastructure & Tooling Family.**
 
 - **Repository:** [`tecno-consultores/mcp-dockerhub-rest`](https://github.com/tecno-consultores/mcp-dockerhub-rest) · **License:** `MIT`
+- **Target Registries:** npmjs [`@sinfallas/mcp-dockerhub-rest`](https://www.npmjs.com/package/@sinfallas/mcp-dockerhub-rest) · Official MCP Registry [`io.github.tecno-consultores/mcp-dockerhub-rest`](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.tecno-consultores/mcp-dockerhub-rest) (`npmjs`-only distribution via local sovereign `scripts/publicar-mcp.sh`)
 - **Governance Tier:** **QA-11X Enterprise** (`.qa-11x.json` v3 · FINOS CALM 1.2 · EARS Spec-Driven Development)
 - **Status:** `Wave 0` — Specifications & Enterprise Governance Complete (`specs/`, `Status: DRAFT` pending review before Wave 1 implementation)
 
@@ -26,7 +27,7 @@
 
 ## Specification Suite (`specs/`)
 
-1. [specs/mcp-dockerhub-rest-v1-core.spec.md](specs/mcp-dockerhub-rest-v1-core.spec.md) — Canonical EARS Requirements (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-024`) & Conformance Matrix.
+1. [specs/mcp-dockerhub-rest-v1-core.spec.md](specs/mcp-dockerhub-rest-v1-core.spec.md) — Canonical EARS Requirements (`SPEC-MCP-DOCKERHUB-V1-CORE`, `REQ-001`..`REQ-026`) & Conformance Matrix.
 2. [specs/02-dockerhub-api-coverage-and-tools.md](specs/02-dockerhub-api-coverage-and-tools.md) — Full Docker Hub API v2 + OCI Registry v2 Endpoint Mapping, Retired Routes, 36 MCP Tools, 4 Profiles, Resources, Prompts & CLI Subcommands.
 3. [specs/03-architecture-and-modules.md](specs/03-architecture-and-modules.md) — Modular Clean-Room TypeScript Architecture (`Node >= 20.19.0`), Auth/Token Lifecycle, Rate-Limit Budget, Circuit Breaker, Pagination & Compact Envelopes.
 4. [specs/04-security-guardrails-and-ops11x.md](specs/04-security-guardrails-and-ops11x.md) — `D1`–`D8` Guardrails, Hybrid Safe Mode HMAC Planner, `SEC-06`/`SEC-10` Redaction, `HUB-SEC-001..016` Audit Rules, SARIF 2.1.0 & Ops-11X Contracts.
