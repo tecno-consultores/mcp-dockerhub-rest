@@ -21,6 +21,8 @@ export interface DockerHubMcpServerOptions {
   readonly runtime: RuntimeConfig;
   readonly profileOverride?: ToolsetProfile;
   readonly principalHasMutate?: boolean;
+  readonly isHttpTransport?: boolean;
+  readonly sharedBundles?: ReadonlyMap<string, AccountBundle>;
   readonly hubDeps?: HubClientDeps;
   readonly ociDeps?: OciClientDeps;
   readonly planner?: HybridSafeModePlanner;
@@ -37,7 +39,12 @@ export interface CreatedDockerHubMcpServer {
   readonly registeredPromptNames: readonly string[];
 }
 
-function buildAccountBundles(options: DockerHubMcpServerOptions): Map<string, AccountBundle> {
+export function buildAccountBundles(options: {
+  readonly runtime: RuntimeConfig;
+  readonly hubDeps?: HubClientDeps;
+  readonly ociDeps?: OciClientDeps;
+  readonly nowMs?: () => number;
+}): Map<string, AccountBundle> {
   const map = new Map<string, AccountBundle>();
   const common = definedFields({
     offline: options.runtime.offline,
@@ -49,6 +56,7 @@ function buildAccountBundles(options: DockerHubMcpServerOptions): Map<string, Ac
     const oci = new OciClient(account, {
       ...common,
       rateLimiter: hub.rateLimiter,
+      circuitBreaker: hub.circuitBreaker,
       ...options.ociDeps,
     });
     map.set(id, { account, hub, oci });
@@ -56,16 +64,24 @@ function buildAccountBundles(options: DockerHubMcpServerOptions): Map<string, Ac
   return map;
 }
 
-export function createServiceContext(options: DockerHubMcpServerOptions): ServiceContext {
-  const bundles = buildAccountBundles(options);
+function resolveContextCollaborators(options: DockerHubMcpServerOptions) {
   const nowMs = options.nowMs ?? Date.now;
   const planner =
     options.planner ??
     new HybridSafeModePlanner({
       nowMs,
-      ...definedFields({ signingSecret: options.runtime.planSigningSecret }),
+      ...definedFields({
+        signingSecret: options.runtime.planSigningSecret,
+        journalFile: options.runtime.planJournalFile,
+      }),
     });
   const auditLogger = options.auditLogger ?? new AuditLogger(options.runtime.auditLogFile);
+  return { nowMs, planner, auditLogger };
+}
+
+export function createServiceContext(options: DockerHubMcpServerOptions): ServiceContext {
+  const bundles = options.sharedBundles ?? buildAccountBundles(options);
+  const { nowMs, planner, auditLogger } = resolveContextCollaborators(options);
   return {
     runtime: options.runtime,
     activeProfile: options.profileOverride ?? options.runtime.profile,
@@ -74,6 +90,7 @@ export function createServiceContext(options: DockerHubMcpServerOptions): Servic
     nowMs,
     ...definedFields({
       principalHasMutate: options.principalHasMutate,
+      isHttpTransport: options.isHttpTransport,
       dnsResolver: options.dnsResolver,
     }),
     getBundle: (accountId?: string): AccountBundle => {

@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runCliAsync, type CliRuntimeDeps } from '../../src/cli.js';
 import type { StartedHttpServer } from '../../src/http/streamableServer.js';
 import { checkNpmLatestVersion } from '../../src/cli/doctor.js';
+import { isDirectCliInvocation, shouldKeepProcessAlive } from '../../src/cli/entry.js';
 import { formatCliOutput, getBoolFlag, getNumberFlag, parseCliArgs } from '../../src/cli/format.js';
 import { writeAtomicFile0600 } from '../../src/security/fileGuard.js';
 import { HybridSafeModePlanner } from '../../src/security/safeMode.js';
@@ -70,8 +71,10 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
       ...(planner ? { planner } : {}),
       updateDeps: {
         hubDeps: { baseUrl, allowLocalOrigin: baseUrl },
-        dnsResolver: async () => [{ address: '203.0.113.10' }],
+        ociDeps: { authBaseUrl: baseUrl, registryBaseUrl: baseUrl, allowLocalOrigin: baseUrl },
+        dnsResolver: async () => [{ address: '93.184.216.34' }],
         fetchFn: async () => new Response(JSON.stringify({ version: '1.2.0' }), { status: 200 }),
+        npxCacheDir: path.join(tmpDir, 'fake-npx-cache'),
       },
     };
   }
@@ -88,13 +91,29 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
     ]);
     expect(parsed.positionals).toEqual(['repo', 'ls', 'acme']);
     expect(getNumberFlag(parsed.flags, 'limit')).toBe(10);
-    expect(getNumberFlag(parsed.flags, 'port')).toBeUndefined();
+    expect(() => getNumberFlag(parsed.flags, 'port')).toThrowError(/requires an integer value/);
     expect(getNumberFlag(parsed.flags, 'missing')).toBeUndefined();
     expect(getBoolFlag(parsed.flags, 'json')).toBe(true);
     expect(getBoolFlag(parsed.flags, 'public')).toBe(true);
     expect(getBoolFlag(parsed.flags, 'unset')).toBe(false);
     expect(formatCliOutput(undefined)).toBe('null\n');
-    expect(formatCliOutput({ x: 1 })).toContain('\n');
+    expect(formatCliOutput({ x: 1 })).toContain('x: 1');
+    expect(formatCliOutput({ items: [{ name: 'a', ok: true }] })).toContain('name\tok');
+
+    // Entry helper tests (symlink resolution + serve keep-alive detection)
+    const realFile = path.join(tmpDir, 'entry-target.js');
+    writeAtomicFile0600(realFile, '// stub\n');
+    const symFile = path.join(tmpDir, 'entry-link.js');
+    fs.symlinkSync(realFile, symFile);
+    expect(isDirectCliInvocation(`file://${realFile}`, symFile)).toBe(true);
+    expect(isDirectCliInvocation(`file://${realFile}`)).toBe(false);
+    expect(isDirectCliInvocation(`file://${realFile}`, path.join(tmpDir, 'nope.js'))).toBe(false);
+    expect(shouldKeepProcessAlive(['serve', '--transport=http'], true, 0)).toBe(true);
+    expect(shouldKeepProcessAlive(['serve', '--stdio'], true, 0)).toBe(true);
+    expect(shouldKeepProcessAlive(['serve'], false, 0)).toBe(true);
+    expect(shouldKeepProcessAlive(['serve'], true, 0)).toBe(false);
+    expect(shouldKeepProcessAlive(['serve', '--transport=http'], true, 2)).toBe(false);
+    expect(shouldKeepProcessAlive(['doctor'], false, 0)).toBe(false);
 
     // --quiet-ok <= 512 bytes even when summary is huge
     const quietSmall = formatCliOutput({ a: 1 }, { quietOk: true, summary: { op: 'done' } });
@@ -159,6 +178,11 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
     expect(httpServeEnvRes.code).toBe(0);
     await startedHttpEnv?.close();
 
+    // serve --transport invalid rejected fail-closed with exit 2
+    expect((await execCli(['serve', '--transport', 'websocket'], { deps: makeDeps() })).code).toBe(
+      2
+    );
+
     // serve --transport http with default host/port & invalid MCP_HTTP_PORT fails closed when auth unset
     expect((await execCli(['serve', '--transport', 'http'], { deps: { env: {} } })).code).toBe(2);
     expect(
@@ -196,13 +220,23 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
     const skillDir = path.join(tmpDir, 'skills');
     expect(
       (await execCli(['install-skill', '--target', 'unknown-ide', '--dry-run', '--json'])).code
-    ).toBe(0);
+    ).toBe(2);
+    expect(
+      (await execCli(['install-skill', '--target', 'antigravity', '--dry-run', '--json'])).stdout
+    ).toContain('.gemini/config/skills/dockerhub-operator');
+    expect((await execCli(['install-skill', '--target', 'auto', '--dry-run', '--json'])).code).toBe(
+      0
+    );
     expect((await execCli(['install-skill', '--dir', skillDir, '--quiet-ok'])).code).toBe(0);
     expect(fs.existsSync(path.join(skillDir, 'SKILL.md'))).toBe(true);
 
     const cfgRes = await execCli(['mcp-config']);
     expect(cfgRes.code).toBe(0);
     expect(cfgRes.stdout).toContain('@sinfallas/mcp-dockerhub-rest');
+    const vscodeCfg = await execCli(['mcp-config', '--client', 'vscode', '--json']);
+    expect(vscodeCfg.code).toBe(0);
+    expect(JSON.parse(vscodeCfg.stdout).servers).toBeTruthy();
+    expect((await execCli(['mcp-config', '--client', 'bogus'])).code).toBe(2);
 
     expect((await execCli(['completion', 'bash'])).stdout).toContain('complete -W');
     expect((await execCli(['completion', 'zsh'])).stdout).toContain('#compdef');
@@ -232,12 +266,12 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
 
     // checkNpmLatestVersion equal version, 2-part semver & non-string version fallback
     const eqCheck = await checkNpmLatestVersion({
-      dnsResolver: async () => [{ address: '203.0.113.10' }],
+      dnsResolver: async () => [{ address: '93.184.216.34' }],
       fetchFn: async () => new Response(JSON.stringify({ version: '1.0' }), { status: 200 }),
     });
     expect(eqCheck.update_available).toBe(false);
     const badVerCheck = await checkNpmLatestVersion({
-      dnsResolver: async () => [{ address: '203.0.113.10' }],
+      dnsResolver: async () => [{ address: '93.184.216.34' }],
       fetchFn: async () => new Response(JSON.stringify({}), { status: 200 }),
     });
     expect(badVerCheck.update_available).toBe(false);
@@ -260,15 +294,21 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
     });
     expect(docFail.code).toBe(5);
 
-    // checkNpmLatestVersion non-200 & offline & upgrade variants
+    // checkNpmLatestVersion non-200 & offline & upgrade variants (including actual npx cache purge)
     const httpErrCheck = await checkNpmLatestVersion({
-      dnsResolver: async () => [{ address: '203.0.113.10' }],
+      dnsResolver: async () => [{ address: '93.184.216.34' }],
       fetchFn: async () => new Response('err', { status: 503 }),
     });
     expect(httpErrCheck.checked).toBe(false);
     expect(httpErrCheck.skipped_reason).toBe('http_503');
 
+    const fakeNpxCache = path.join(tmpDir, 'fake-npx-cache');
+    fs.mkdirSync(fakeNpxCache, { recursive: true });
+    writeAtomicFile0600(path.join(fakeNpxCache, 'stale.txt'), 'old');
     expect((await execCli(['upgrade', '--dry-run', '--json'], { deps })).code).toBe(0);
+    expect(fs.existsSync(fakeNpxCache)).toBe(true);
+    expect((await execCli(['upgrade', '--cache-only', '--json'], { deps })).code).toBe(0);
+    expect(fs.existsSync(fakeNpxCache)).toBe(false);
     expect((await execCli(['upgrade', '--offline', '--json'], { deps })).stdout).toContain(
       'offline'
     );
@@ -320,10 +360,26 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
     expect(
       (await execCli(['tag', 'compare', 'acme/webapp', '1.1.0', '1.2.0', '--json'], { deps })).code
     ).toBe(0);
+    // D2 protected tag delete-plan returns exit 6; deletable tag returns exit 0
     expect(
       (await execCli(['tag', 'delete-plan', 'acme/webapp', 'latest', '--json'], { deps })).code
+    ).toBe(6);
+    expect(
+      (await execCli(['tag', 'delete-plan', 'acme/webapp', 'dev-2026-06-01', '--json'], { deps }))
+        .code
     ).toBe(0);
     expect((await execCli(['tag', 'immutable', 'acme/webapp', '--json'], { deps })).code).toBe(0);
+    expect(
+      (
+        await execCli(
+          ['tag', 'immutable', 'acme/webapp', '--verify', '--rules', '^1\\.', '--json'],
+          { deps }
+        )
+      ).code
+    ).toBe(0);
+    expect(
+      (await execCli(['tag', 'immutable', 'acme/webapp', '--disable', '--json'], { deps })).code
+    ).toBe(0);
     expect(
       (
         await execCli(
@@ -333,6 +389,26 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
       ).code
     ).toBe(0);
     expect((await execCli(['tag', 'unknown-act', 'acme/webapp'], { deps })).code).toBe(2);
+
+    // plan execute <file> + unknown plan action
+    const delPlanOut = await execCli(
+      ['tag', 'delete-plan', 'acme/webapp', 'dev-2026-06-01', '--json'],
+      { deps }
+    );
+    const delPlanFile = path.join(tmpDir, 'del-tag-plan.json');
+    writeAtomicFile0600(delPlanFile, delPlanOut.stdout);
+    expect((await execCli(['plan', 'execute', delPlanFile, '--json'], { deps })).code).toBe(0);
+    expect((await execCli(['plan', 'bad-sub'], { deps })).code).toBe(2);
+    // Restore deleted dev-2026-06-01 tag
+    fake.tags.get('acme/webapp')!.push({
+      name: 'dev-2026-06-01',
+      digest: `sha256:${'c'.repeat(64)}`,
+      full_size: 115_000_000,
+      last_updated: '2026-06-01T12:00:00Z',
+      tag_last_pulled: '2026-06-05T08:00:00Z',
+      tag_status: 'active',
+      images: [],
+    });
 
     // prune dry-run + --execute <plan-file>
     fake.tags.get('acme/webapp')!.push({
@@ -392,7 +468,7 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
     expect(auditRes.code).toBe(5);
 
     const sarif1 = path.join(tmpDir, 'audit.sarif');
-    expect((await execCli(['audit', 'acme', '--sarif', sarif1, '--json'], { deps })).code).toBe(0);
+    expect((await execCli(['audit', 'acme', '--sarif', sarif1, '--json'], { deps })).code).toBe(5);
     expect(fs.existsSync(`${sarif1}.sha256`)).toBe(true);
 
     const opsPass = await execCli(

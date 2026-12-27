@@ -30,10 +30,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate shell scripts syntax
+        run: bash -n scripts/*.sh
+
       - name: Install dependencies in ephemeral Docker
         run: ./scripts/qa.sh install
 
-      - name: Run QA-11X PR gate (lint, format, unit, pack)
+      - name: Run QA-11X PR gate (lint, format, unit, symlink pack smoke)
         run: ./scripts/qa.sh all
 
       - name: Dependency audit, secret scan & Trivy IaC/CVE audit

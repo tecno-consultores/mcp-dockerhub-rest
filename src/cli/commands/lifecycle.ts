@@ -36,12 +36,31 @@ accounts:
 `;
 
 const SKILL_TARGET_DIRS: Readonly<Record<string, string>> = {
-  antigravity: '.gemini/skills/dockerhub-operator',
+  antigravity: '.gemini/config/skills/dockerhub-operator',
   claude: '.claude/skills/dockerhub-operator',
   cursor: '.cursor/skills/dockerhub-operator',
   codex: '.codex/skills/dockerhub-operator',
   gemini: '.gemini/skills/dockerhub-operator',
 };
+
+const AUTO_DETECT_ORDER: readonly (readonly [string, string])[] = [
+  ['.gemini/config', 'antigravity'],
+  ['.claude', 'claude'],
+  ['.cursor', 'cursor'],
+  ['.codex', 'codex'],
+  ['.gemini', 'gemini'],
+];
+
+const SUPPORTED_MCP_CLIENTS = new Set([
+  'auto',
+  'antigravity',
+  'claude',
+  'cursor',
+  'codex',
+  'gemini',
+  'vscode',
+  'windsurf',
+]);
 
 export function runInitInventory(outputPath: string) {
   if (!outputPath.trim()) {
@@ -51,20 +70,35 @@ export function runInitInventory(outputPath: string) {
   return { ok: true, output_path: written, mode: '0600' };
 }
 
-function resolveSkillDir(target: string, customDir?: string): string {
+function detectAutoTarget(homeDir: string): string {
+  for (const [probeRel, key] of AUTO_DETECT_ORDER) {
+    if (fs.existsSync(path.join(homeDir, probeRel))) return key;
+  }
+  return 'antigravity';
+}
+
+function resolveSkillDir(target: string, customDir?: string, homeDir = os.homedir()): string {
   if (customDir) return path.resolve(customDir);
-  const rel = SKILL_TARGET_DIRS[target] ?? SKILL_TARGET_DIRS['antigravity']!;
-  return path.join(os.homedir(), rel);
+  const normalized = target.trim().toLowerCase();
+  const resolvedKey = normalized === 'auto' ? detectAutoTarget(homeDir) : normalized;
+  const rel = SKILL_TARGET_DIRS[resolvedKey];
+  if (!rel) {
+    throw validationError(
+      `Unsupported install-skill target "${target}". Expected auto, antigravity, claude, cursor, codex, or gemini.`
+    );
+  }
+  return path.join(homeDir, rel);
 }
 
 export function runInstallSkill(options: {
   readonly target?: string;
   readonly dir?: string;
   readonly dryRun?: boolean;
+  readonly homeDir?: string;
 }) {
   const sourcePath = path.join(REPO_ROOT, 'assets', 'SKILL.md');
   const content = fs.readFileSync(sourcePath, 'utf8');
-  const destDir = resolveSkillDir(options.target ?? 'antigravity', options.dir);
+  const destDir = resolveSkillDir(options.target ?? 'auto', options.dir, options.homeDir);
   const destFile = path.join(destDir, 'SKILL.md');
   if (options.dryRun) {
     return {
@@ -85,26 +119,35 @@ export function runInstallSkill(options: {
   };
 }
 
-export function runMcpConfig(client = 'auto') {
+function buildStdioServerEntry() {
   return {
-    client,
-    mcpServers: {
-      'dockerhub-rest': {
-        command: 'npx',
-        args: ['-y', PACKAGE_NAME, 'serve', '--stdio'],
-        env: {
-          DOCKERHUB_USERNAME: '${DOCKERHUB_USERNAME}',
-          DOCKERHUB_TOKEN: '${DOCKERHUB_TOKEN}',
-          DOCKERHUB_PROFILE: 'sre-ro',
-          DOCKERHUB_ALLOW_WRITES: 'false',
-        },
-      },
+    command: 'npx',
+    args: ['-y', PACKAGE_NAME, 'serve', '--stdio'],
+    env: {
+      DOCKERHUB_USERNAME: '${DOCKERHUB_USERNAME}',
+      DOCKERHUB_TOKEN: '${DOCKERHUB_TOKEN}',
+      DOCKERHUB_PROFILE: 'sre-ro',
+      DOCKERHUB_ALLOW_WRITES: 'false',
     },
   };
 }
 
+export function runMcpConfig(client = 'auto') {
+  const normalized = client.trim().toLowerCase();
+  if (!SUPPORTED_MCP_CLIENTS.has(normalized)) {
+    throw validationError(
+      `Unsupported mcp-config client "${client}". Expected auto, antigravity, claude, cursor, codex, gemini, vscode, or windsurf.`
+    );
+  }
+  const serverEntry = buildStdioServerEntry();
+  if (normalized === 'vscode') {
+    return { client: normalized, servers: { 'dockerhub-rest': { type: 'stdio', ...serverEntry } } };
+  }
+  return { client: normalized, mcpServers: { 'dockerhub-rest': serverEntry } };
+}
+
 const SUBCOMMANDS =
-  'serve doctor init-inventory install-skill mcp-config export-compliance repo tag prune audit upgrade completion';
+  'serve doctor init-inventory install-skill mcp-config export-compliance repo tag prune plan audit upgrade completion';
 
 export function runCompletion(shell: string): string {
   const normalized = shell.trim().toLowerCase();

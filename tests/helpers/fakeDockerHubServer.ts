@@ -101,9 +101,11 @@ function asStr(val: unknown, fallback = ''): string {
   return typeof val === 'string' ? val : fallback;
 }
 
-function makeFakeJwt(expUnixSec: number, sub = 'fake-user'): string {
+function makeFakeJwt(expUnixSec: number, sub = 'fake-user', jti?: string): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-  const payload = Buffer.from(JSON.stringify({ sub, exp: expUnixSec })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({ sub, exp: expUnixSec, ...(jti ? { jti } : {}) })
+  ).toString('base64url');
   return `${header}.${payload}.fakeSigSegment0123456789`;
 }
 
@@ -123,6 +125,7 @@ export class FakeDockerHubServer {
   readonly manifests = new Map<string, FakeManifestRecord>();
 
   jwtTtlSeconds = 3600;
+  jwtTokenUuid?: string;
   ociTokenTtlSeconds = 300;
   inject401Count = 0;
   inject429Count = 0;
@@ -132,6 +135,10 @@ export class FakeDockerHubServer {
   forceOciAuthStatus = 200;
   forceOciManifestStatus = 200;
   enableReferrers = true;
+  requireAuth = false;
+  omitFullDescInList = false;
+  blobRedirectBaseUrl?: string;
+  responseDelayMs = 0;
   personalAccounts = new Set<string>(['personaluser']);
   failDeleteTags = new Set<string>();
   validSecret = 'fake_pat_valid_0001';
@@ -322,6 +329,7 @@ export class FakeDockerHubServer {
     this.manifests.set(`${slug}:latest`, multiArchManifest);
     this.manifests.set(`${slug}:1.2.0`, multiArchManifest);
     this.manifests.set(`${slug}@${dLatest}`, multiArchManifest);
+    this.manifests.set(`${slug}@${dAmd64}`, { ...singleManifest, digest: dAmd64 });
     this.manifests.set(`${slug}:1.1.0`, singleManifest);
     this.manifests.set(`${slug}@${dPrev}`, singleManifest);
     this.manifests.set(`${slug}:dev-2026-06-01`, {
@@ -391,7 +399,9 @@ export class FakeDockerHubServer {
 
   async start(): Promise<string> {
     this.server = http.createServer((req, res) => {
-      void this.handleRequest(req, res);
+      void this.handleRequest(req, res).catch(() => {
+        if (!res.destroyed) res.destroy();
+      });
     });
     await new Promise<void>((resolve) => {
       this.server?.listen(0, '127.0.0.1', () => resolve());
@@ -441,6 +451,11 @@ export class FakeDockerHubServer {
     const pathname = parsedUrl.pathname;
     this.stats.requests.push({ method, url: rawUrl });
 
+    if (this.responseDelayMs > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, this.responseDelayMs));
+      if (req.destroyed || res.destroyed) return;
+    }
+
     if (
       pathname.includes('/delete-images') ||
       pathname.includes('/images-summary') ||
@@ -462,6 +477,14 @@ export class FakeDockerHubServer {
     if (this.isOciRoute(pathname)) {
       this.handleOciRoute(method, pathname, res);
       return;
+    }
+
+    if (this.requireAuth && pathname !== '/v2/search/repositories/') {
+      const authHeader = req.headers.authorization ?? '';
+      if (!authHeader.startsWith('Bearer ') || authHeader.slice(7).trim().length === 0) {
+        this.sendJson(res, 401, { detail: 'Authentication credentials were not provided.' });
+        return;
+      }
     }
 
     if (this.injectFaults(res)) return;
@@ -512,7 +535,9 @@ export class FakeDockerHubServer {
       return;
     }
     const exp = Math.floor(Date.now() / 1000) + this.jwtTtlSeconds;
-    this.sendJson(res, 200, { access_token: makeFakeJwt(exp, body.identifier ?? 'acme') });
+    this.sendJson(res, 200, {
+      access_token: makeFakeJwt(exp, body.identifier ?? 'acme', this.jwtTokenUuid),
+    });
   }
 
   private handleOciAuth(res: http.ServerResponse): void {
@@ -567,6 +592,14 @@ export class FakeDockerHubServer {
     const blobMatch = /^\/v2\/([^/]+)\/([^/]+)\/blobs\/(.+)$/.exec(pathname);
     if (blobMatch) {
       const digest = decodeURIComponent(blobMatch[3] ?? '');
+      if (this.blobRedirectBaseUrl) {
+        res.writeHead(307, {
+          location: `${this.blobRedirectBaseUrl}/cdn-blobs/${encodeURIComponent(digest)}`,
+          ...ociHeaders,
+        });
+        res.end();
+        return;
+      }
       const rec = [...this.manifests.values()].find((m) => m.configDigest === digest);
       if (!rec?.configBody) {
         this.sendJson(res, 404, { errors: [{ code: 'BLOB_UNKNOWN' }] }, ociHeaders);
@@ -698,13 +731,48 @@ export class FakeDockerHubServer {
     }
 
     const orgTokensMatch = /^\/v2\/orgs\/([^/]+)\/access-tokens$/.exec(pathname);
-    if (orgTokensMatch && method === 'GET') {
+    if (orgTokensMatch) {
       const org = orgTokensMatch[1] ?? '';
       if (this.personalAccounts.has(org)) {
         this.sendJson(res, 403, { detail: 'Organization plan required' });
         return true;
       }
-      this.sendJson(res, 200, { results: this.orgTokens.get(org) ?? [] });
+      if (method === 'GET') {
+        this.sendJson(res, 200, { results: this.orgTokens.get(org) ?? [] });
+        return true;
+      }
+      if (method === 'POST') {
+        const created: FakeToken = {
+          uuid: '44444444-4444-4444-8444-444444444444',
+          client_id: 'ORG',
+          creator_ip: '93.184.216.34',
+          token_label: asStr(body['label'] ?? body['token_label'], 'new-oat'),
+          scopes: Array.isArray(body['scopes']) ? (body['scopes'] as string[]) : ['repo:read'],
+          is_active: true,
+          created_at: new Date().toISOString(),
+          last_used: null,
+          expires_at: typeof body['expires_at'] === 'string' ? body['expires_at'] : null,
+        };
+        const list = this.orgTokens.get(org) ?? [];
+        this.orgTokens.set(org, [...list, created]);
+        this.sendJson(res, 201, {
+          ...created,
+          token: 'dckr_' + 'oat_' + 'fake_created_oat_123456',
+        });
+        return true;
+      }
+    }
+
+    const orgTokenByIdMatch = /^\/v2\/orgs\/([^/]+)\/access-tokens\/([^/]+)$/.exec(pathname);
+    if (orgTokenByIdMatch && method === 'DELETE') {
+      const org = orgTokenByIdMatch[1] ?? '';
+      const uuid = orgTokenByIdMatch[2] ?? '';
+      const list = this.orgTokens.get(org) ?? [];
+      this.orgTokens.set(
+        org,
+        list.filter((t) => t.uuid !== uuid)
+      );
+      this.sendJson(res, 204, undefined);
       return true;
     }
 
@@ -760,7 +828,20 @@ export class FakeDockerHubServer {
     if (listReposMatch) {
       const ns = listReposMatch[1] ?? '';
       if (method === 'GET') {
-        const list = [...this.repos.values()].filter((r) => r.namespace === ns);
+        const list = [...this.repos.values()]
+          .filter((r) => r.namespace === ns)
+          .map((r) => {
+            if (!this.omitFullDescInList) return r;
+            return {
+              namespace: r.namespace,
+              name: r.name,
+              description: r.description,
+              is_private: r.is_private,
+              star_count: r.star_count,
+              pull_count: r.pull_count,
+              last_updated: r.last_updated,
+            };
+          });
         this.sendJson(res, 200, this.paginateList(list, parsedUrl));
         return true;
       }

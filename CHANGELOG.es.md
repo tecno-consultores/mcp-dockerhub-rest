@@ -10,6 +10,32 @@ Todos los cambios notables de `@sinfallas/mcp-dockerhub-rest` se documentan en e
 ### Planificado
 - Repositorio dedicado de laboratorio offline `mcp-dockerhub-lab` (`QA-LAB-11X-STD`) y publicación en el portal `docs-11x`.
 
+## [1.1.0] - 2026-12-27
+
+### Añadido
+- **DNS Pinning Anti-SSRF y Protección Completa IPv4/IPv6 (`REQ-028`):**
+  - Nuevo módulo puro de clasificación IPv4/IPv6 128-bit `BigInt` y CIDR (`src/security/ipRange.ts`) bloqueando rangos privados, loopback, link-local, RFC 5737 TEST-NET, RFC 3849 doc prefix, NAT64 (`64:ff9b::/96`), IPv4-compatible e IPv4-mapped IPv6 normalizadas (`::ffff:7f00:1` / `::ffff:127.0.0.1`).
+  - Integrado `undici.Agent` con `connect.lookup` validado (`createSsrfSafeAgent`) en `src/security/ssrfGuard.ts` contra *DNS rebinding* TOCTOU, eliminación de cabeceras `Authorization`/`Cookie` en redirecciones cross-origin (`307` OCI → CDN de blobs) y lectura streaming acotada con cancelación `ReadableStream`.
+- **Confinamiento de Archivos en Streamable HTTP y Anti-Batch (`REQ-027`):**
+  - Nuevo `src/security/pathConfinement.ts` exigiendo `DOCKERHUB_DATA_DIR` (fail-closed si no está definido sobre HTTP) y scope `dockerhub:mutate`/`dockerhub:admin` para escrituras locales (`hub_export_compliance_sarif`, `hub_diff_namespace_state` con `save_snapshot_path`).
+  - Rechazo fail-closed `400 Bad Request` a arrays JSON-RPC batch en `POST /mcp`, estado persistente `sharedBundles` entre peticiones HTTP (para `/metrics`, single-flight JWT y *circuit breaker*), normalización de etiquetas Prometheus y captura segura `500` (`handleRequestSafe`).
+- **Safe Mode CLI Cross-Process y Entrypoint Symlink-Safe (`REQ-029`):**
+  - Nuevo diario persistente `chmod 0600` anti-replay (`src/security/safePlanJournal.ts`, `DOCKERHUB_PLAN_JOURNAL_FILE`) con evicción por TTL, verificación HMAC portable (`verifyAndConsumePortable`), 13.º subcomando CLI `plan execute <plan-file>` y módulo `src/cli/entry.ts` (`fs.realpathSync` + detección de pipe no-TTY en `serve`).
+- **Suites de Pruebas de Mundo Real, Scripts y Trimodales L13 (`REQ-030`):**
+  - Nuevas suites `tests/integration/cliSubprocessReal.test.ts` (binario vía symlink real, servidor HTTP + `SIGTERM`, pipe stdio no-TTY, Safe Mode entre procesos + anti-replay, `sha256sum -c` tras mover SARIF), `tests/integration/networkRealWorld.test.ts` (timeout TCP real, `307` cross-origin sin `Authorization`, stream `chunked` cortado, bloqueo *DNS rebinding* `undici.Agent`), `tests/integration/scriptsAndInfra.test.ts` y `tests/unit/trimodalInvariants.test.ts` (L13 Virgin/Nominal/Degraded + cero `devDependencies` en `dist/`).
+  - Incluido `src/index.ts` en cobertura `perFile >= 95%` y ampliado Stryker Mutator a 21 módulos críticos.
+
+### Corregido
+- **Fidelidad Docker Hub API v2 y OCI Registry v2:**
+  - Resolución del manifiesto hijo de plataforma (`linux/amd64` preferido) en índices OCI multi-arch para `HUB-SEC-009`; resiliencia `401`/`429`/`CircuitBreaker` en `OciClient`.
+  - Conexión completa de OATs (`/v2/orgs/{org}/access-tokens[/{id}]`) mediante parámetro opcional `org`, paginación en webhooks/grupos/miembros/audit logs (`logs`), hidratación de `full_description`/`immutable_tags_settings` en `postureService.ts` y soporte de `p.variant` en `verifyOps11xDigest`.
+  - Aislamiento por cuenta en `HUB-SEC-015`, sustitución del booleano falsificable `drift_detected` en `HUB-SEC-016` por verificación criptográfica real de `baseline_file` (SHA-256 + Ed25519 opcional) y archivos `.sha256` portables con `path.basename`.
+  - Corrección del orden `D8` y tags nuevos con `tag_last_pulled: null` en `pruneService.ts`; prioridad de tags release en `computeNMinus1Digest`; eliminación del literal `'active-session-pat'` en `D7` (usando UUID configurado / JWT `jti` / `is_current_session`).
+  - Endurecimiento de `validateSafeRegex` (bloqueo de *lookbehinds* y alternancias cuantificadas, permitiendo cuantificadores *lazy*), tope exacto UTF-8 `<= maxBytes` en `outputEnvelope.ts`, evicción de buckets en `DualRateLimiter`, JWT `nbf` + mismatch de clave, rechazo de secretos en RBAC YAML, `GUARDRAIL_BLOCKED` estricto en `hub_delete_tag_plan`, y validación fail-closed de flags/targets/exit `5` en CLI.
+  - Enlazado `dockerhub://endpoints-catalog` directamente a `schemas/dockerhub-endpoints-v2.json` y eliminado el propósito SSRF huérfano `'docs'`.
+- **Scripts, CI, Especificaciones y Documentación Bilingüe:**
+  - Delegación de `Makefile` y `lefthook.yml` a `./scripts/qa.sh`, ajuste `NODE_OPTIONS=--max-old-space-size=3072` en contenedores 4g, carga segura `0600` sin `source` en `scripts/publicar-mcp.sh`, exigencia de `main` limpio para publicar, smoke symlink + Streamable HTTP en `scripts/smoke-npmjs-install.sh`, y sincronización de FINOS CALM 1.2 (`7` nodos, `6` relaciones, `7` controles), specs EARS (`REQ-001..REQ-030`) y documentación EN/ES.
+
 ## [1.0.0] - 2026-12-24
 
 ### Añadido

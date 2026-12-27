@@ -2,11 +2,21 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import * as crypto from 'node:crypto';
-import { configError, securityError } from './errors.js';
 import { definedFields } from '../utils/compact.js';
+import { configError, securityError } from './errors.js';
+import { SafePlanJournal } from './safePlanJournal.js';
 
 const MAX_TTL_SECONDS = 300;
 const MIN_SECRET_BYTES = 32;
+
+const VALID_ACTIONS = new Set<string>([
+  'delete_tag',
+  'prune_tags',
+  'delete_repository',
+  'delete_webhook',
+  'revoke_access_token',
+  'make_repository_public',
+]);
 
 export type SafePlanAction =
   | 'delete_tag'
@@ -66,6 +76,7 @@ export interface CreateSafePlanInput {
 
 export interface SafeModePlannerOptions {
   readonly signingSecret?: string;
+  readonly journalFile?: string;
   readonly nowMs?: () => number;
 }
 
@@ -90,15 +101,15 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(canonicalizeValue(value));
 }
 
-function resolveSigningKey(secret?: string): Buffer {
-  if (!secret) return crypto.randomBytes(MIN_SECRET_BYTES);
+function resolveSigningKey(secret?: string): { readonly key: Buffer; readonly explicit: boolean } {
+  if (!secret) return { key: crypto.randomBytes(MIN_SECRET_BYTES), explicit: false };
   const buf = Buffer.from(secret, 'utf8');
   if (buf.byteLength < MIN_SECRET_BYTES) {
     throw configError(
       `DOCKERHUB_PLAN_SIGNING_SECRET must be at least ${String(MIN_SECRET_BYTES)} bytes.`
     );
   }
-  return buf;
+  return { key: buf, explicit: true };
 }
 
 function clampTtlSeconds(ttlSeconds?: number): number {
@@ -117,14 +128,66 @@ function timingSafeEqualsHex(expected: string, provided: string): boolean {
   return a.byteLength === b.byteLength && crypto.timingSafeEqual(a, b);
 }
 
+function stripSignature(plan: SignedSafePlan): SafePlanPayload {
+  return Object.fromEntries(
+    Object.entries(plan).filter(([k]) => k !== 'signature')
+  ) as unknown as SafePlanPayload;
+}
+
+const REQUIRED_PLAN_STRING_FIELDS = [
+  'plan_id',
+  'account',
+  'action',
+  'issued_at',
+  'expires_at',
+  'signature',
+] as const;
+
+function isPlainPlanObject(candidate: unknown): candidate is Record<string, unknown> {
+  return typeof candidate === 'object' && candidate !== null && !Array.isArray(candidate);
+}
+
+function hasValidPlanFields(p: Record<string, unknown>): boolean {
+  if (p['version'] !== 1 || !Array.isArray(p['targets'])) return false;
+  return REQUIRED_PLAN_STRING_FIELDS.every((key) => typeof p[key] === 'string');
+}
+
+function isValidPlanShape(candidate: unknown): candidate is SignedSafePlan {
+  if (!isPlainPlanObject(candidate) || !hasValidPlanFields(candidate)) return false;
+  return VALID_ACTIONS.has(candidate['action'] as SafePlanAction);
+}
+
+function parsePlanTimestamps(plan: SignedSafePlan): {
+  readonly issuedMs: number;
+  readonly expiresMs: number;
+} {
+  const issuedMs = Date.parse(plan.issued_at);
+  const expiresMs = Date.parse(plan.expires_at);
+  if (Number.isNaN(issuedMs) || Number.isNaN(expiresMs)) {
+    throw securityError('SAFE_PLAN_INVALID', `Plan "${plan.plan_id}" has invalid timestamps.`);
+  }
+  if (expiresMs <= issuedMs || expiresMs - issuedMs > MAX_TTL_SECONDS * 1000) {
+    throw securityError(
+      'SAFE_PLAN_INVALID',
+      `Plan "${plan.plan_id}" TTL exceeds ${String(MAX_TTL_SECONDS)}s limit.`
+    );
+  }
+  return { issuedMs, expiresMs };
+}
+
 export class HybridSafeModePlanner {
   private readonly signingKey: Buffer;
+  private readonly hasExplicitSecret: boolean;
   private readonly nowMs: () => number;
   private readonly plans = new Map<string, StoredPlanRecord>();
+  private readonly journal: SafePlanJournal;
 
   constructor(options: SafeModePlannerOptions = {}) {
-    this.signingKey = resolveSigningKey(options.signingSecret);
+    const resolved = resolveSigningKey(options.signingSecret);
+    this.signingKey = resolved.key;
+    this.hasExplicitSecret = resolved.explicit;
     this.nowMs = options.nowMs ?? Date.now;
+    this.journal = new SafePlanJournal(options.journalFile, this.nowMs);
   }
 
   signPayload(payload: SafePlanPayload): string {
@@ -136,6 +199,7 @@ export class HybridSafeModePlanner {
   }
 
   createPlan(input: CreateSafePlanInput): SignedSafePlan {
+    this.evictExpiredMemoryPlans();
     const ttlSeconds = clampTtlSeconds(input.ttlSeconds);
     const issuedMs = this.nowMs();
     const expiresAtMs = issuedMs + ttlSeconds * 1000;
@@ -165,7 +229,7 @@ export class HybridSafeModePlanner {
     const remainingMs = Math.max(record.expiresAtMs - this.nowMs(), 0);
     return {
       plan: record.plan,
-      consumed: record.consumed,
+      consumed: record.consumed || this.journal.isConsumed(planId),
       expired: this.nowMs() > record.expiresAtMs,
       remaining_seconds: Math.ceil(remainingMs / 1000),
     };
@@ -178,7 +242,59 @@ export class HybridSafeModePlanner {
     }
     this.assertRecordExecutable(record, signature, expectedAccount);
     record.consumed = true;
+    this.journal.markConsumed(planId, record.expiresAtMs);
     return record.plan;
+  }
+
+  verifyAndConsumePortable(rawPlan: unknown, expectedAccount: string): SignedSafePlan {
+    if (!isValidPlanShape(rawPlan)) {
+      throw securityError('SAFE_PLAN_INVALID', 'Malformed Safe Mode plan payload.');
+    }
+    const inMemory = this.plans.get(rawPlan.plan_id);
+    if (inMemory) {
+      return this.verifyAndConsume(rawPlan.plan_id, rawPlan.signature, expectedAccount);
+    }
+    if (!this.hasExplicitSecret) {
+      throw securityError(
+        'SAFE_PLAN_INVALID',
+        'Cross-process Safe Mode execution requires DOCKERHUB_PLAN_SIGNING_SECRET (>=32 bytes).'
+      );
+    }
+    return this.verifyExternalPlan(rawPlan, expectedAccount);
+  }
+
+  private verifyExternalPlan(plan: SignedSafePlan, expectedAccount: string): SignedSafePlan {
+    const { expiresMs } = parsePlanTimestamps(plan);
+    if (this.journal.isConsumed(plan.plan_id)) {
+      throw securityError(
+        'SAFE_PLAN_INVALID',
+        `Safe Mode plan "${plan.plan_id}" already executed (anti-replay).`
+      );
+    }
+    this.assertPlanValid(plan, plan.signature, expectedAccount, expiresMs);
+    this.journal.markConsumed(plan.plan_id, expiresMs);
+    return plan;
+  }
+
+  private assertPlanValid(
+    plan: SignedSafePlan,
+    signature: string,
+    expectedAccount: string,
+    expiresAtMs: number
+  ): void {
+    if (this.nowMs() > expiresAtMs) {
+      throw securityError('SAFE_PLAN_INVALID', `Safe Mode plan "${plan.plan_id}" has expired.`);
+    }
+    if (plan.account !== expectedAccount) {
+      throw securityError('SAFE_PLAN_INVALID', `Plan account mismatch for "${plan.plan_id}".`);
+    }
+    const expectedSig = this.signPayload(stripSignature(plan));
+    if (!timingSafeEqualsHex(expectedSig, signature)) {
+      throw securityError(
+        'SAFE_PLAN_INVALID',
+        `Invalid HMAC signature for plan "${plan.plan_id}".`
+      );
+    }
   }
 
   private assertRecordExecutable(
@@ -186,33 +302,19 @@ export class HybridSafeModePlanner {
     signature: string,
     expectedAccount: string
   ): void {
-    if (record.consumed) {
+    if (record.consumed || this.journal.isConsumed(record.plan.plan_id)) {
       throw securityError(
         'SAFE_PLAN_INVALID',
         `Safe Mode plan "${record.plan.plan_id}" already executed (anti-replay).`
       );
     }
-    if (this.nowMs() > record.expiresAtMs) {
-      throw securityError(
-        'SAFE_PLAN_INVALID',
-        `Safe Mode plan "${record.plan.plan_id}" has expired.`
-      );
-    }
-    if (record.plan.account !== expectedAccount) {
-      throw securityError(
-        'SAFE_PLAN_INVALID',
-        `Plan account mismatch for "${record.plan.plan_id}".`
-      );
-    }
-    const payload = Object.fromEntries(
-      Object.entries(record.plan).filter(([k]) => k !== 'signature')
-    ) as unknown as SafePlanPayload;
-    const expectedSig = this.signPayload(payload);
-    if (!timingSafeEqualsHex(expectedSig, signature)) {
-      throw securityError(
-        'SAFE_PLAN_INVALID',
-        `Invalid HMAC signature for plan "${record.plan.plan_id}".`
-      );
+    this.assertPlanValid(record.plan, signature, expectedAccount, record.expiresAtMs);
+  }
+
+  private evictExpiredMemoryPlans(): void {
+    const now = this.nowMs();
+    for (const [id, rec] of this.plans.entries()) {
+      if (now > rec.expiresAtMs) this.plans.delete(id);
     }
   }
 }

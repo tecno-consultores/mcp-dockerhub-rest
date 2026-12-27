@@ -49,6 +49,7 @@ const RO_ANNOTATIONS: ToolAnnotations = {
 };
 
 const OPT_ACCOUNT = z.string().min(1).max(64).optional();
+const OPT_LIMIT = z.number().int().min(1).max(500).optional();
 
 function buildAccountReadTools(): ToolDefinition[] {
   return [
@@ -81,7 +82,7 @@ function buildAccountReadTools(): ToolDefinition[] {
       inputSchema: {
         account: OPT_ACCOUNT,
         query: z.string().min(1).max(200),
-        limit: z.number().int().min(1).max(500).optional(),
+        limit: OPT_LIMIT,
         is_official: z.boolean().optional(),
         is_automated: z.boolean().optional(),
       },
@@ -120,7 +121,7 @@ function buildRepoAndTagReadTools(): ToolDefinition[] {
       inputSchema: {
         account: OPT_ACCOUNT,
         namespace: z.string().min(2).max(255),
-        limit: z.number().int().min(1).max(500).optional(),
+        limit: OPT_LIMIT,
       },
       handler: (args, ctx) =>
         listRepositories(
@@ -161,7 +162,7 @@ function buildRepoAndTagReadTools(): ToolDefinition[] {
         account: OPT_ACCOUNT,
         namespace: z.string().min(2).max(255),
         repository: z.string().min(1).max(255),
-        limit: z.number().int().min(1).max(500).optional(),
+        limit: OPT_LIMIT,
       },
       handler: (args, ctx) =>
         listTags(
@@ -298,14 +299,15 @@ function buildGovernanceReadTools(): ToolDefinition[] {
         account: OPT_ACCOUNT,
         namespace: z.string().min(2).max(255),
         repository: z.string().min(1).max(255),
+        limit: OPT_LIMIT,
       },
       handler: (args, ctx) =>
-        listWebhooks(
-          ctx,
-          args['namespace'] as string,
-          args['repository'] as string,
-          args['account'] as string | undefined
-        ),
+        listWebhooks(ctx, args['namespace'] as string, args['repository'] as string, {
+          ...definedFields({
+            account: args['account'] as string | undefined,
+            limit: args['limit'] as number | undefined,
+          }),
+        }),
     },
     {
       name: 'hub_get_webhook_history',
@@ -318,13 +320,17 @@ function buildGovernanceReadTools(): ToolDefinition[] {
         namespace: z.string().min(2).max(255),
         repository: z.string().min(1).max(255),
         slug: z.string().min(1).max(128),
+        limit: OPT_LIMIT,
       },
       handler: (args, ctx) =>
         getWebhookHistory(ctx, {
           namespace: args['namespace'] as string,
           repository: args['repository'] as string,
           slug: args['slug'] as string,
-          ...definedFields({ account: args['account'] as string | undefined }),
+          ...definedFields({
+            account: args['account'] as string | undefined,
+            limit: args['limit'] as number | undefined,
+          }),
         }),
     },
     {
@@ -337,25 +343,34 @@ function buildGovernanceReadTools(): ToolDefinition[] {
       inputSchema: {
         account: OPT_ACCOUNT,
         target_account: z.string().min(2).max(255),
+        limit: OPT_LIMIT,
       },
       handler: (args, ctx) =>
-        listAuditLogs(ctx, args['target_account'] as string, args['account'] as string | undefined),
+        listAuditLogs(
+          ctx,
+          args['target_account'] as string,
+          args['account'] as string | undefined,
+          args['limit'] as number | undefined
+        ),
     },
     {
       name: 'hub_list_access_tokens',
-      title: 'List Personal Access Tokens',
-      description: 'List Docker Hub access token metadata (secrets redacted).',
+      title: 'List Personal / Organization Access Tokens',
+      description:
+        'List Docker Hub PAT or OAT (when org is specified) metadata (secrets redacted).',
       minProfile: 'admin-ops',
       annotations: RO_ANNOTATIONS,
       inputSchema: {
         account: OPT_ACCOUNT,
-        limit: z.number().int().min(1).max(500).optional(),
+        org: z.string().min(2).max(255).optional(),
+        limit: OPT_LIMIT,
       },
       handler: (args, ctx) =>
         listAccessTokens(
           ctx,
           args['account'] as string | undefined,
-          args['limit'] as number | undefined
+          args['limit'] as number | undefined,
+          args['org'] as string | undefined
         ),
     },
     {
@@ -367,9 +382,15 @@ function buildGovernanceReadTools(): ToolDefinition[] {
       inputSchema: {
         account: OPT_ACCOUNT,
         org: z.string().min(2).max(255),
+        limit: OPT_LIMIT,
       },
       handler: (args, ctx) =>
-        listOrgGroups(ctx, args['org'] as string, args['account'] as string | undefined),
+        listOrgGroups(
+          ctx,
+          args['org'] as string,
+          args['account'] as string | undefined,
+          args['limit'] as number | undefined
+        ),
     },
     {
       name: 'hub_list_org_members',
@@ -380,9 +401,15 @@ function buildGovernanceReadTools(): ToolDefinition[] {
       inputSchema: {
         account: OPT_ACCOUNT,
         org: z.string().min(2).max(255),
+        limit: OPT_LIMIT,
       },
       handler: (args, ctx) =>
-        listOrgMembers(ctx, args['org'] as string, args['account'] as string | undefined),
+        listOrgMembers(
+          ctx,
+          args['org'] as string,
+          args['account'] as string | undefined,
+          args['limit'] as number | undefined
+        ),
     },
   ];
 }
@@ -400,7 +427,8 @@ function buildSecOpsReadTools(): ToolDefinition[] {
         account: OPT_ACCOUNT,
         namespace: z.string().min(2).max(255),
         repository: z.string().min(1).max(255).optional(),
-        drift_detected: z.boolean().optional(),
+        baseline_file: z.string().min(1).optional(),
+        ed25519_public_key_file: z.string().min(1).optional(),
       },
       handler: (args, ctx) =>
         auditSecurityPosture(ctx, {
@@ -408,7 +436,8 @@ function buildSecOpsReadTools(): ToolDefinition[] {
           ...definedFields({
             account: args['account'] as string | undefined,
             repository: args['repository'] as string | undefined,
-            driftDetected: args['drift_detected'] as boolean | undefined,
+            baselineFile: args['baseline_file'] as string | undefined,
+            ed25519PublicKeyFile: args['ed25519_public_key_file'] as string | undefined,
           }),
         }),
     },
@@ -443,7 +472,7 @@ function buildSecOpsReadTools(): ToolDefinition[] {
       name: 'hub_diff_namespace_state',
       title: 'Diff Namespace Drift Snapshot',
       description:
-        'Capture canonical SHA-256/Ed25519 namespace snapshot and diff against a chmod 0600 baseline.',
+        'Capture canonical SHA-256/Ed25519 namespace snapshot and diff against a verified chmod 0600 baseline.',
       minProfile: 'sre-ro',
       annotations: RO_ANNOTATIONS,
       inputSchema: {
@@ -452,6 +481,7 @@ function buildSecOpsReadTools(): ToolDefinition[] {
         baseline_file: z.string().min(1).optional(),
         save_snapshot_path: z.string().min(1).optional(),
         ed25519_private_key_file: z.string().min(1).optional(),
+        ed25519_public_key_file: z.string().min(1).optional(),
       },
       handler: (args, ctx) =>
         diffNamespaceState(ctx, {
@@ -461,6 +491,7 @@ function buildSecOpsReadTools(): ToolDefinition[] {
             baselineFile: args['baseline_file'] as string | undefined,
             saveSnapshotPath: args['save_snapshot_path'] as string | undefined,
             ed25519PrivateKeyFile: args['ed25519_private_key_file'] as string | undefined,
+            ed25519PublicKeyFile: args['ed25519_public_key_file'] as string | undefined,
           }),
         }),
     },
@@ -468,7 +499,7 @@ function buildSecOpsReadTools(): ToolDefinition[] {
       name: 'hub_export_compliance_sarif',
       title: 'Export Compliance SARIF 2.1.0 (0600)',
       description:
-        'Run HUB-SEC-001..016 audit and write redacted chmod 0600 SARIF 2.1.0 + .sha256 files.',
+        'Run HUB-SEC-001..016 audit and write redacted chmod 0600 SARIF 2.1.0 + .sha256 files (confined to DOCKERHUB_DATA_DIR over HTTP).',
       minProfile: 'sre-ro',
       annotations: RO_ANNOTATIONS,
       inputSchema: {

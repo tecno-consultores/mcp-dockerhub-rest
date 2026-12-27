@@ -3,8 +3,8 @@
   "metadata": [
     {
       "qa-11x": {
-        "standard": "QA-11X v3.24",
-        "version": "1.0.0",
+        "standard": "QA-11X v3.27",
+        "version": "1.1.0",
         "project": "mcp-dockerhub-rest",
         "tier": "enterprise",
         "owner": "Tecno Consultores"
@@ -13,49 +13,55 @@
   ],
   "unique-id": "mcp-dockerhub-rest-architecture",
   "name": "mcp-dockerhub-rest Zero-Trust Container Registry Governance Architecture (FINOS CALM)",
-  "description": "Declarative trust-boundary architecture for @sinfallas/mcp-dockerhub-rest (standalone TypeScript/Node >=20.19 MCP server and CLI over Docker Hub REST API v2 and Docker Hub OCI Registry v2 with multi-account split-credential inventory, read-only default, D1-D8 anti-footgun guardrails, HMAC-signed Hybrid Safe Mode, Ops-11X N-1/digest verification, and local 0600 SARIF 2.1.0 export).",
+  "description": "Declarative trust-boundary architecture for @sinfallas/mcp-dockerhub-rest v1.1.0 (standalone TypeScript/Node >=20.19 MCP server and 13-subcommand CLI over Docker Hub REST API v2 and Docker Hub OCI Registry v2 with undici.Agent DNS pinning, multi-account split-credential inventory, read-only default, D1-D8 guardrails, portable HMAC Hybrid Safe Mode + 0600 anti-replay journal, DOCKERHUB_DATA_DIR HTTP file confinement, Ops-11X N-1/digest verification, and local 0600 SARIF 2.1.0 export).",
   "nodes": [
     {
       "unique-id": "mcp-ai-client",
       "node-type": "actor",
       "name": "AI Coding Agent / MCP Client / Human Operator",
-      "description": "MCP-compatible client (Antigravity, Claude Code, Cursor, Gemini CLI, Codex) connecting via local stdio or hardened Stateless Streamable HTTP, or a human/CI engineer invoking CLI subcommands with --json."
+      "description": "MCP-compatible client (Antigravity, Claude Code, Cursor, Gemini CLI, Codex, VS Code) connecting via local stdio or hardened Stateless Streamable HTTP, or a human/CI engineer invoking CLI subcommands with --json or --quiet-ok."
     },
     {
       "unique-id": "mcp-dockerhub-server",
       "node-type": "service",
       "name": "mcp-dockerhub-rest Runtime (@sinfallas/mcp-dockerhub-rest)",
-      "description": "Stateless TypeScript/Node >=20.19 MCP server and CLI lifecycle manager with 4 scoped profiles (sre-ro default), D1-D8 guardrails, Hybrid Safe Mode HMAC-SHA256 planner, recursive fail-closed SEC-06/SEC-10 redactor, rate-limit budget manager, per-account circuit breakers, and zero docker.sock / zero SSH execution."
+      "description": "TypeScript/Node >=20.19 MCP server and symlink-safe CLI with 4 scoped profiles (sre-ro default), D1-D8 guardrails, portable HMAC-SHA256 Hybrid Safe Mode planner with 0600 anti-replay journal, recursive fail-closed SEC-06/SEC-10 redactor, undici.Agent DNS pinning, rate-limit budget manager, persistent HTTP AccountBundle telemetry/circuit breakers, and zero docker.sock / zero SSH execution."
     },
     {
       "unique-id": "local-account-inventory",
       "node-type": "system",
-      "name": "Local Multi-Account Inventory, Audit Log & SARIF Store (0600)",
-      "description": "Operator-managed chmod 0600 YAML/JSON multi-account inventory referencing credentials strictly by environment variable names (*_env), local 0600 SARIF 2.1.0 posture reports, 0600 Ed25519/SHA-256 baseline snapshots, and symlink-safe 0600 NDJSON audit logs."
+      "name": "Local Multi-Account Inventory, Safe Plan Journal, Audit Log & SARIF Store (0600)",
+      "description": "Operator-managed chmod 0600 YAML/JSON multi-account inventory and RBAC policies referencing credentials strictly via *_env, 0600 portable Safe Mode anti-replay journal, 0600 SARIF 2.1.0 posture reports with portable basename .sha256 files, verified 0600 SHA-256/Ed25519 baseline snapshots, and symlink-safe 0600 NDJSON audit logs (confined to DOCKERHUB_DATA_DIR over Streamable HTTP)."
     },
     {
       "unique-id": "dockerhub-api-v2",
       "node-type": "service",
       "name": "Docker Hub REST API v2 (https://hub.docker.com/v2)",
-      "description": "Docker Hub platform API over HTTPS :443 handling JWT auth (/v2/auth/token), namespaces, repositories, tags, immutable tags policies, webhooks, collaborators/groups, PATs/OATs, public search, and account audit logs."
+      "description": "Docker Hub platform API over HTTPS :443 handling single-flight JWT auth (/v2/auth/token), namespaces, repositories, tags, immutable tags policies, webhooks, collaborators/groups, PATs/OATs, public search, and account audit logs."
     },
     {
       "unique-id": "docker-registry-oci-v2",
       "node-type": "service",
       "name": "Docker Hub OCI Registry v2 & Auth (auth.docker.io / registry-1.docker.io)",
-      "description": "Docker Hub OCI Distribution endpoint over HTTPS :443 for scoped short-lived registry Bearer tokens, multi-arch manifest/index inspection, exact @sha256: digest verification, OCI config/labels/referrers/attestation checks, and pull rate-limit header telemetry."
+      "description": "Docker Hub OCI Distribution endpoint over HTTPS :443 for scoped short-lived registry Bearer tokens, multi-arch manifest/index and child-config inspection, exact @sha256: digest verification, OCI labels/referrers/attestation checks, 401/429/circuit-breaker resilience, and pull rate-limit header telemetry."
     },
     {
-      "unique-id": "docker-docs-portal",
+      "unique-id": "oci-blob-cdn",
       "node-type": "system",
-      "name": "Official Docker Hub API Docs Reference (docs.docker.com)",
-      "description": "Optional allowlisted HTTPS read-only reference grounding with bundled offline endpoint catalog and air-gap DOCKERHUB_OFFLINE=true fail-closed guard."
+      "name": "Signed OCI Config Blob CDNs (*.cloudflare.docker.com / *.r2.cloudflarestorage.com)",
+      "description": "Allowlisted HTTPS :443 presigned OCI config blob redirect targets (<= 256 KiB streaming cap) where cross-origin Authorization and Cookie headers are stripped before following 307 redirects."
+    },
+    {
+      "unique-id": "npmjs-registry",
+      "node-type": "system",
+      "name": "npm Public Registry (https://registry.npmjs.org)",
+      "description": "Optional allowlisted HTTPS :443 read-only latest-version lookup (<= 64 KiB body cap) used solely by doctor --live and upgrade, strictly bypassed when --offline or DOCKERHUB_OFFLINE=true."
     }
   ],
   "relationships": [
     {
       "unique-id": "rel-client-to-mcp",
-      "description": "MCP JSON-RPC over local stdio or Stateless Streamable HTTP protected by Static Bearer (>=32 chars), 0600 RBAC YAML, or local ES256/RS256 JWT with Host/CIDR allowlist, OWASP OSHP headers, and dual read/write rate limits.",
+      "description": "MCP JSON-RPC over local stdio or Stateless Streamable HTTP protected by Static Bearer (>=32 chars), 0600 RBAC YAML (cleartext-free), or local ES256/RS256 JWT (exp/nbf/iss/aud), Host + IPv4/IPv6 CIDR allowlist, 6 OWASP OSHP headers, JSON-RPC batch 400 rejection, and dual read/write rate limits with stale bucket eviction.",
       "relationship-type": {
         "connects": {
           "source": { "node": "mcp-ai-client" },
@@ -65,7 +71,7 @@
     },
     {
       "unique-id": "rel-mcp-to-local-files",
-      "description": "Symlink-guarded 0600 reads of multi-account inventory/RBAC/keys and 0600 atomic writes of SARIF 2.1.0 exports, drift baselines, and NDJSON audit logs.",
+      "description": "Symlink-guarded 0600 reads of multi-account inventory/RBAC/keys/baselines and 0600 atomic writes of SARIF 2.1.0 exports, drift baselines, anti-replay plan journal, and NDJSON audit logs; strictly confined to DOCKERHUB_DATA_DIR with dockerhub:mutate write scope over Streamable HTTP.",
       "relationship-type": {
         "connects": {
           "source": { "node": "mcp-dockerhub-server" },
@@ -75,7 +81,7 @@
     },
     {
       "unique-id": "rel-mcp-to-dockerhub-api",
-      "description": "HTTPS-only (:443) Docker Hub API v2 calls with single-flight /v2/auth/token JWT refresh, X-RateLimit-*/429 Retry-After backoff, per-account circuit breaker, and D1-D8 guardrails.",
+      "description": "HTTPS-only (:443) Docker Hub API v2 calls via undici.Agent DNS pinning with single-flight /v2/auth/token JWT refresh, X-RateLimit-*/429 Retry-After backoff, per-account circuit breaker, retired Dec-2023 route blocking, and D1-D8 guardrails.",
       "relationship-type": {
         "connects": {
           "source": { "node": "mcp-dockerhub-server" },
@@ -85,7 +91,7 @@
     },
     {
       "unique-id": "rel-mcp-to-registry-oci",
-      "description": "HTTPS-only (:443) OCI Distribution v2 requests with scoped auth.docker.io Bearer tokens for multi-arch manifest/index digest verification, attestation inspection, and RateLimit-* pull quota telemetry.",
+      "description": "HTTPS-only (:443) OCI Distribution v2 requests via undici.Agent DNS pinning with scoped auth.docker.io Bearer tokens, 401/429/circuit-breaker resilience, multi-arch child manifest config resolution, and RateLimit-* pull quota telemetry.",
       "relationship-type": {
         "connects": {
           "source": { "node": "mcp-dockerhub-server" },
@@ -94,12 +100,22 @@
       }
     },
     {
-      "unique-id": "rel-mcp-to-docker-docs",
-      "description": "Optional allowlisted HTTPS-only read-only docs lookups guarded by non-private DNS SSRF checks, 1 MiB body cap, and air-gap DOCKERHUB_OFFLINE=true bypass.",
+      "unique-id": "rel-mcp-to-oci-cdn",
+      "description": "HTTPS-only (:443) 307 redirect fetches of small OCI config JSON blobs (<= 256 KiB streaming cap) with Authorization and Cookie headers stripped across origins and full IPv4/IPv6 anti-SSRF DNS pinning.",
       "relationship-type": {
         "connects": {
           "source": { "node": "mcp-dockerhub-server" },
-          "destination": { "node": "docker-docs-portal" }
+          "destination": { "node": "oci-blob-cdn" }
+        }
+      }
+    },
+    {
+      "unique-id": "rel-mcp-to-npmjs",
+      "description": "Optional allowlisted HTTPS-only (:443) package version lookup (<= 64 KiB cap) guarded by undici.Agent DNS pinning and air-gap DOCKERHUB_OFFLINE=true bypass.",
+      "relationship-type": {
+        "connects": {
+          "source": { "node": "mcp-dockerhub-server" },
+          "destination": { "node": "npmjs-registry" }
         }
       }
     }
@@ -107,14 +123,14 @@
   "controls": {
     "rule-zero-and-secrets-guard": {
       "enabled": true,
-      "description": "Enforce QA-11X Rule Zero non-root ephemeral Docker QA, zero /var/run/docker.sock mounts, split-credential env-only inventory isolation, zero cleartext CLI secret flags, and fail-closed recursive redaction (SEC-06 / SEC-10).",
+      "description": "Enforce QA-11X Rule Zero non-root ephemeral Docker QA, zero /var/run/docker.sock mounts, split-credential env-only inventory and RBAC YAML isolation (zero cleartext keys or PAT/OAT/JWT values), zero cleartext CLI secret flags, and fail-closed recursive redaction (SEC-06 / SEC-10).",
       "requirements": [
         {
           "requirement-url": "https://calm.finos.org/release/1.2/meta/control-requirement.json",
           "config": {
             "control-id": "QA-11X-SEC-10",
             "name": "Zero Cleartext Secrets and Fail-Closed Redaction",
-            "description": "Inventories store only *_env references; PATs (dckr_pat_*), OATs (dckr_oat_*), JWTs, Bearer tokens, passwords, and webhook secrets are recursively scrubbed before leaving the server."
+            "description": "Inventories and RBAC files store only *_env references; PATs (dckr_pat_*), OATs (dckr_oat_*), JWTs, Bearer/Cookie headers, API keys, passwords, and webhook/signing secrets are recursively scrubbed before leaving the server."
           }
         }
       ],
@@ -132,53 +148,119 @@
     },
     "hybrid-safe-mode-and-d1-d8-guardrails": {
       "enabled": true,
-      "description": "Enforce read-only default (sre-ro), D1-D8 anti-footgun guardrails (protected namespaces/repos/tags, latest & SemVer & N-1 rollback digest retention, immutable tag pre-checks, non-overridable D7 self-token lockout protection, opt-in latches for repo deletion and token/org mutations), and HMAC-SHA256 signed Hybrid Safe Mode plans (TTL <= 300s).",
+      "description": "Enforce read-only default (sre-ro), D1-D8 anti-footgun guardrails (protected namespaces/repos/tags, latest & SemVer & release-prioritized N-1 rollback digest retention, immutable tag pre-checks, non-overridable D7 self-token lockout via UUID/JWT jti, opt-in latches for repo deletion and token/org mutations), HMAC-SHA256 signed plans (TTL <= 300s), and persistent 0600 anti-replay journal.",
       "requirements": [
         {
           "requirement-url": "https://calm.finos.org/release/1.2/meta/control-requirement.json",
           "config": {
             "control-id": "HUB-SAFEMODE-01",
-            "name": "Layered D1-D8 Guardrails and Hybrid Safe Mode",
-            "description": "Mutations require DOCKERHUB_ALLOW_WRITES=true and per-account allow_writes=true; destructive operations require HMAC-SHA256 signed dry-run plans (TTL <= 300s) and explicit approval."
+            "name": "Layered D1-D8 Guardrails and Portable Hybrid Safe Mode",
+            "description": "Mutations require DOCKERHUB_ALLOW_WRITES=true, per-account allow_writes=true, and HTTP dockerhub:mutate scope; destructive operations require HMAC-SHA256 signed dry-run plans (TTL <= 300s) tracked in a chmod 0600 anti-replay journal."
           }
         }
       ],
       "nodes": [
         "mcp-dockerhub-server",
+        "local-account-inventory",
         "dockerhub-api-v2",
         "docker-registry-oci-v2"
       ],
       "relationships": [
+        "rel-mcp-to-local-files",
         "rel-mcp-to-dockerhub-api",
         "rel-mcp-to-registry-oci"
       ]
     },
-    "external-ssrf-and-http-rbac-boundary": {
+    "external-ssrf-and-dns-pinning-boundary": {
       "enabled": true,
-      "description": "Enforce strict HTTPS :443 allowlist (hub.docker.com, auth.docker.io, registry-1.docker.io, docs.docker.com), non-private DNS SSRF verification, redirect blocking, air-gap DOCKERHUB_OFFLINE=true fail-closed gating, and authenticated Stateless Streamable HTTP with OWASP OSHP headers.",
+      "description": "Enforce strict HTTPS :443 allowlist (hub.docker.com, auth.docker.io, registry-1.docker.io, signed OCI blob CDNs, registry.npmjs.org), undici.Agent DNS pinning against TOCTOU rebinding, full 128-bit IPv6/IPv4-mapped/TEST-NET/NAT64 blocking, cross-origin 307 Authorization/Cookie stripping, streaming chunked body cap, and air-gap DOCKERHUB_OFFLINE=true fail-closed gating.",
       "requirements": [
         {
           "requirement-url": "https://calm.finos.org/release/1.2/meta/control-requirement.json",
           "config": {
             "control-id": "QA-11X-SEC-09",
-            "name": "Strict Upstream Allowlist, SSRF Guard and HTTP RBAC/JWT Boundary",
-            "description": "Reject non-HTTPS URLs, private/link-local DNS answers, unapproved external hosts, untrusted HTTP Host/CIDR headers, and unauthenticated Streamable HTTP requests."
+            "name": "Anti-SSRF DNS Pinning, Redirect Header Hygiene and Streaming Body Cap",
+            "description": "Reject non-HTTPS URLs, private/reserved/TEST-NET/NAT64/IPv4-mapped DNS answers at connect time, untrusted redirect targets, and oversized chunked streams."
           }
         }
       ],
       "nodes": [
-        "mcp-ai-client",
         "mcp-dockerhub-server",
         "dockerhub-api-v2",
         "docker-registry-oci-v2",
-        "docker-docs-portal"
+        "oci-blob-cdn",
+        "npmjs-registry"
       ],
       "relationships": [
-        "rel-client-to-mcp",
         "rel-mcp-to-dockerhub-api",
         "rel-mcp-to-registry-oci",
-        "rel-mcp-to-docker-docs"
+        "rel-mcp-to-oci-cdn",
+        "rel-mcp-to-npmjs"
       ]
+    },
+    "http-rbac-confinement-and-anti-batch": {
+      "enabled": true,
+      "description": "Enforce fail-closed Streamable HTTP authentication (Static Bearer >= 32, 0600 RBAC YAML, local ES256/RS256 JWT with exp/nbf/iss/aud), Host + IPv4/IPv6 CIDR allowlists, 6 OWASP OSHP headers, JSON-RPC batch 400 rejection, DOCKERHUB_DATA_DIR confinement with dockerhub:mutate gate for local file writes, and Prometheus label normalization.",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.2/meta/control-requirement.json",
+          "config": {
+            "control-id": "HUB-HTTP-CONFINEMENT-01",
+            "name": "Streamable HTTP RBAC, File Confinement and Anti-Batch Enforcement",
+            "description": "Prevent RBAC/rate-limit bypass via JSON-RPC batching, block arbitrary local filesystem reads/writes when DOCKERHUB_DATA_DIR is unset or escaped, and share AccountBundle telemetry/circuit breakers safely across stateless MCP requests."
+          }
+        }
+      ],
+      "nodes": ["mcp-ai-client", "mcp-dockerhub-server", "local-account-inventory"],
+      "relationships": ["rel-client-to-mcp", "rel-mcp-to-local-files"]
+    },
+    "retired-endpoint-and-sec17-isolation": {
+      "enabled": true,
+      "description": "Permanently block retired Dec-2023 Docker Hub Image Management routes locally (RETIRED_ENDPOINT_FORBIDDEN) and sanitize public repository descriptions and MCP prompt inputs against Unicode/control-character smuggling (SEC-17).",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.2/meta/control-requirement.json",
+          "config": {
+            "control-id": "QA-11X-SEC-17",
+            "name": "Retired API Blocking and Unicode Prompt Smuggling Neutralization",
+            "description": "Block deprecated Dec-2023 image management endpoints with zero egress and strip BiDi/control characters from untrusted public metadata before returning it to AI agents."
+          }
+        }
+      ],
+      "nodes": ["mcp-ai-client", "mcp-dockerhub-server", "dockerhub-api-v2"],
+      "relationships": ["rel-client-to-mcp", "rel-mcp-to-dockerhub-api"]
+    },
+    "cryptographic-snapshot-and-sarif-integrity": {
+      "enabled": true,
+      "description": "Verify baseline snapshot SHA-256 and optional Ed25519 signatures cryptographically before evaluating HUB-SEC-016 drift, and emit atomic 0600 SARIF 2.1.0 reports paired with portable basename .sha256 sidecars.",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.2/meta/control-requirement.json",
+          "config": {
+            "control-id": "HUB-INTEGRITY-01",
+            "name": "Cryptographic Drift Baseline Verification and Portable SARIF Checksums",
+            "description": "Prevent spoofed drift PASS results and guarantee sha256sum -c portability for 0600 compliance exports."
+          }
+        }
+      ],
+      "nodes": ["mcp-dockerhub-server", "local-account-inventory"],
+      "relationships": ["rel-mcp-to-local-files"]
+    },
+    "sovereign-supply-chain-and-pack-boundary": {
+      "enabled": true,
+      "description": "Keep CI workflows strictly read-only (permissions: contents: read), enforce strict npm tarball allowlist excluding specs/tests/.env, validate SemVer parity across package.json/server.json/CALM/endpoints catalog, and publish solely via local non-root Docker scripts with 0600 safe .env parsing and SHA-256-pinned mcp-publisher.",
+      "requirements": [
+        {
+          "requirement-url": "https://calm.finos.org/release/1.2/meta/control-requirement.json",
+          "config": {
+            "control-id": "QA-11X-SEC-CI",
+            "name": "Sovereign Local Publishing and Read-Only CI Supply Chain Boundary",
+            "description": "Zero cloud publish tokens in CI; verify symlink execution, tarball allowlist, clean main branch, and mcp-publisher schema validation before release."
+          }
+        }
+      ],
+      "nodes": ["mcp-dockerhub-server", "npmjs-registry"],
+      "relationships": ["rel-mcp-to-npmjs"]
     }
   }
 }

@@ -23,6 +23,8 @@ export interface EnvSettings {
   readonly offline: boolean;
   readonly protectedRepos: readonly string[];
   readonly planSigningSecret?: string;
+  readonly planJournalFile?: string;
+  readonly dataDir?: string;
   readonly auditLogFile?: string;
   readonly requestTimeoutMs: number;
   readonly tokenUuid?: string;
@@ -75,6 +77,11 @@ function isValidTimeout(parsed: number): boolean {
 function parseTimeoutMs(raw: string | undefined): number {
   const trimmed = normTrim(raw);
   if (!trimmed) return DEFAULT_TIMEOUT_MS;
+  if (!/^\d+$/.test(trimmed)) {
+    throw configError(
+      `DOCKERHUB_TIMEOUT_MS must be an integer between 100 and ${String(MAX_TIMEOUT_MS)}.`
+    );
+  }
   const parsed = Number.parseInt(trimmed, 10);
   if (!isValidTimeout(parsed)) {
     throw configError(`DOCKERHUB_TIMEOUT_MS must be between 100 and ${String(MAX_TIMEOUT_MS)}.`);
@@ -115,6 +122,8 @@ export function loadEnvSettings(env: NodeJS.ProcessEnv = process.env): EnvSettin
       inventoryFile: parseOptionalString(env['DOCKERHUB_INVENTORY_FILE']),
       accountAllowWrites: parseOptionalBool(env['DOCKERHUB_ACCOUNT_ALLOW_WRITES']),
       planSigningSecret: parseOptionalString(env['DOCKERHUB_PLAN_SIGNING_SECRET']),
+      planJournalFile: parseOptionalString(env['DOCKERHUB_PLAN_JOURNAL_FILE']),
+      dataDir: parseOptionalString(env['DOCKERHUB_DATA_DIR']),
       auditLogFile: parseOptionalString(env['DOCKERHUB_AUDIT_LOG_FILE']),
       tokenUuid: parseOptionalString(env['DOCKERHUB_TOKEN_UUID']),
     }),

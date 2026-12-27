@@ -14,11 +14,12 @@
 | :--- | :--- | :--- |
 | **L1 — Estático & Secretos** | `eslint` (`0` warnings), `prettier --check`, `trivy fs --scanners secret,misconfig` | `0` errores, `0` warnings, `0` secretos |
 | **L2 — Tipos & Complejidad** | `tsc --noEmit` (estricto), ESLint `complexity <= 5`, `sonarjs/cognitive-complexity <= 5`, `max-params <= 4`, `max-depth <= 3` | `100%` PASS |
-| **L3 — Unitaria & Seguridad** | `vitest` con cobertura `v8` (`perFile: true`) | `>= 95%` líneas, sentencias, ramas y funciones en **cada archivo** |
-| **L5 — Protocolo MCP & Doble Simulado** | `InMemoryTransport` + `Client` del SDK MCP (`QA-CONTRACT-SDK-01`) contra `FakeDockerHubServer` local (HTTP loopback aislado en memoria/socket dentro de Docker `--network none`) | `36/36` tools, `4/4` resources, `4/4` prompts, trazabilidad literal `REQ-001..REQ-024` |
-| **L8 — Mutación** | Stryker Mutator sobre `src/security/*`, `src/client/*`, `src/services/pruneService.ts`, `src/http/auth.ts`, `src/mcp/outputEnvelope.ts` | **`MSI >= 80%`** |
-| **Seguridad Supply Chain & Pack** | `pnpm audit --prod --audit-level=high`, Trivy CVE, `pnpm pack --dry-run` + smoke aislado del `.tgz` (`QA-DOCKER-LOCK-01`, `QA-CLI-TTY-01`) | `0` HIGH/CRITICAL, CLI `--help` exit `0` en `<= 5s` |
-| **Arquitectura & Conformidad** | `validate_calm_architecture`, `.agents/scripts/verify_spec_conformance.py`, `certify_11x_gate` | `0` `MUST` pendientes al cerrar v1 |
+| **L3 — Unitaria & Seguridad** | `vitest` con cobertura `v8` (`perFile: true`, incluyendo `src/index.ts`) | `>= 95%` líneas, sentencias, ramas y funciones en **cada archivo** |
+| **L5 — Protocolo MCP & Integración Real** | `InMemoryTransport` + `Client` del SDK MCP (`QA-CONTRACT-SDK-01`), subprocesos reales vía symlink CLI + HTTP/stdio + cross-process Safe Mode (`cliSubprocessReal.test.ts`), red real timeout/307/chunked/DNS-rebinding (`networkRealWorld.test.ts`) y pruebas conductuales de scripts (`scriptsAndInfra.test.ts`) | `36/36` tools, `4/4` resources, `4/4` prompts, trazabilidad literal `REQ-001..REQ-030` |
+| **L8 — Mutación** | Stryker Mutator sobre los módulos críticos (`src/security/*`, `src/config/env.ts`, `src/client/{endpoints,circuitBreaker,rateLimiter}.ts`, `src/services/{pruneService,safePlanExecutor,snapshotHelper}.ts`, `src/http/{auth,middleware,metrics}.ts`, `src/mcp/outputEnvelope.ts`) | **`MSI >= 80%`** |
+| **L13 — Trimodal & Frontera Runtime** | `tests/unit/trimodalInvariants.test.ts` (estados Virgin/Nominal/Degraded + chequeo negativo de cero `devDependencies` en `dist/`) | `100%` PASS |
+| **Seguridad Supply Chain & Pack** | `pnpm audit --prod --audit-level=high`, Trivy CVE, `pnpm pack --dry-run` + smoke aislado del `.tgz` vía symlink (`QA-DOCKER-LOCK-01`, `QA-CLI-TTY-01`) | `0` HIGH/CRITICAL, CLI `--help` exit `0` en `<= 5s` |
+| **Arquitectura & Conformidad** | `validate_calm_architecture`, `audit_test_pyramid_gaps`, `audit_security_stig_owasp`, `certify_11x_gate` | `0` `MUST` pendientes (`30/30` PASS) |
 
 ---
 
@@ -77,7 +78,7 @@ Debe cumplir `$schema: "https://static.modelcontextprotocol.io/schemas/2025-12-1
   "name": "io.github.tecno-consultores/mcp-dockerhub-rest",
   "title": "Docker Hub MCP (Zero-Trust Registry & Safe Mode)",
   "description": "Zero-trust MCP server for Docker Hub API v2 & OCI Registry v2 with Safe Mode pruning & SARIF.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "websiteUrl": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
   "repository": {
     "url": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
@@ -87,7 +88,7 @@ Debe cumplir `$schema: "https://static.modelcontextprotocol.io/schemas/2025-12-1
     {
       "registryType": "npm",
       "identifier": "@sinfallas/mcp-dockerhub-rest",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "transport": { "type": "stdio" },
       "packageArguments": [
         { "type": "positional", "value": "serve" },

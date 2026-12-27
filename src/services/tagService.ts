@@ -3,6 +3,7 @@
 
 import { HubEndpoints } from '../client/endpoints.js';
 import type { OciManifestInspection } from '../client/ociClient.js';
+import { securityError } from '../security/errors.js';
 import {
   assertD1ProtectedRepo,
   computeNMinus1Digest,
@@ -174,6 +175,17 @@ function collectProtectedTagNames(
   return set;
 }
 
+function buildDeleteWarnings(shared: readonly string[], truncated: boolean): string[] {
+  const warnings: string[] = [];
+  if (shared.length > 0) {
+    warnings.push(`D8: SHARED_DIGEST_WITH_PROTECTED_TAG (${shared.join(', ')})`);
+  }
+  if (truncated) {
+    warnings.push('Tag listing exceeded 500 items; verify sibling tags beyond page limit.');
+  }
+  return warnings;
+}
+
 export async function planDeleteTag(
   ctx: ServiceContext,
   input: DeleteTagPlanInput
@@ -185,11 +197,11 @@ export async function planDeleteTag(
   const { account, hub } = ctx.getBundle(input.account);
   assertD1ProtectedRepo(slug, ctx.runtime, account, input.allowProtectedRepoPrune);
   const repoMeta = await hub.get<HubRepoRecord>(HubEndpoints.repo(ns, repo));
-  const allTags = (
-    await hub.paginate<HubTagRecord>(HubEndpoints.listTags(ns, repo), { limit: 500 })
-  ).items;
+  const tagsPage = await hub.paginate<HubTagRecord>(HubEndpoints.listTags(ns, repo), {
+    limit: 500,
+  });
   const target = await hub.get<HubTagRecord>(HubEndpoints.tag(ns, repo, tagName));
-  const nMinus1Digest = computeNMinus1Digest(allTags);
+  const nMinus1Digest = computeNMinus1Digest(tagsPage.items);
   const reason = getTagProtectionReason(
     target,
     definedFields({
@@ -201,23 +213,17 @@ export async function planDeleteTag(
     })
   );
   if (reason) {
-    return ctx.planner.createPlan({
-      account: account.id,
-      action: 'delete_tag',
-      repository: slug,
-      targets: [],
-      skipped_protected: [{ target: tagName, reason }],
-      warnings: [`Tag "${tagName}" excluded by guardrail ${reason}.`],
-    });
+    throw securityError(
+      'GUARDRAIL_BLOCKED',
+      `Tag "${tagName}" on "${slug}" is protected by guardrail ${reason}.`
+    );
   }
   const protectedSet = collectProtectedTagNames(
-    allTags,
+    tagsPage.items,
     nMinus1Digest,
     repoMeta.immutable_tags_settings
   );
-  const shared = detectD8SharedProtectedTags(target, allTags, protectedSet);
-  const warnings =
-    shared.length > 0 ? [`D8: SHARED_DIGEST_WITH_PROTECTED_TAG (${shared.join(', ')})`] : [];
+  const shared = detectD8SharedProtectedTags(target, tagsPage.items, protectedSet);
   return ctx.planner.createPlan({
     account: account.id,
     action: 'delete_tag',
@@ -225,7 +231,7 @@ export async function planDeleteTag(
     targets: [
       { id: tagName, ...definedFields({ digest: target.digest, size_bytes: target.full_size }) },
     ],
-    warnings,
+    warnings: buildDeleteWarnings(shared, tagsPage.truncated),
     estimated_reclaim_bytes: shared.length > 0 ? 0 : (target.full_size ?? 0),
   });
 }

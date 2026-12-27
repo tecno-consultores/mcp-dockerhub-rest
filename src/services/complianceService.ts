@@ -1,16 +1,28 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Tecno Consultores
 
-import * as crypto from 'node:crypto';
+import * as path from 'node:path';
 import { HubEndpoints } from '../client/endpoints.js';
-import { readSecureFileUtf8, writeAtomicFile0600 } from '../security/fileGuard.js';
+import { writeAtomicFile0600 } from '../security/fileGuard.js';
+import { resolveConfinedPath } from '../security/pathConfinement.js';
 import { redactValue } from '../security/redactor.js';
-import { canonicalJson } from '../security/safeMode.js';
 import { validateNamespace } from '../security/validators.js';
 import { definedFields } from '../utils/compact.js';
 import { PACKAGE_NAME, PACKAGE_VERSION } from '../version.js';
 import { auditSecurityPosture } from './postureService.js';
+import {
+  buildRepoSnapshotState,
+  compareRepoStates,
+  computeSnapshotCanonicalPayload,
+  loadAndVerifyBaseline,
+  sha256Hex,
+  signEd25519IfConfigured,
+  type NamespaceSnapshot,
+  type RepoSnapshotState,
+} from './snapshotHelper.js';
 import type { HubRepoRecord, HubTagRecord, PostureFinding, ServiceContext } from './types.js';
+
+export type { NamespaceSnapshot, RepoSnapshotState } from './snapshotHelper.js';
 
 export interface DiffNamespaceInput {
   readonly account?: string;
@@ -18,6 +30,7 @@ export interface DiffNamespaceInput {
   readonly baselineFile?: string;
   readonly saveSnapshotPath?: string;
   readonly ed25519PrivateKeyFile?: string;
+  readonly ed25519PublicKeyFile?: string;
 }
 
 export interface ExportSarifInput {
@@ -27,53 +40,26 @@ export interface ExportSarifInput {
   readonly outputPath: string;
 }
 
-export interface RepoSnapshotState {
-  readonly slug: string;
-  readonly is_private: boolean;
-  readonly immutable_enabled: boolean;
-  readonly tags: Readonly<Record<string, string>>;
-}
-
-export interface NamespaceSnapshot {
-  readonly schema_version: 1;
-  readonly namespace: string;
-  readonly captured_at: string;
-  readonly repos: readonly RepoSnapshotState[];
-  readonly sha256: string;
-  readonly ed25519_signature?: string;
-}
-
-function sha256Hex(content: string): string {
-  return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
-}
-
-function signEd25519IfConfigured(canonicalBody: string, keyPath?: string): string | undefined {
-  if (!keyPath) return undefined;
-  const pem = readSecureFileUtf8(keyPath, { requireMode0600: true, maxBytes: 16_384 });
-  const key = crypto.createPrivateKey(pem);
-  return crypto.sign(null, Buffer.from(canonicalBody, 'utf8'), key).toString('base64');
-}
-
-function buildTagDigestMap(tags: readonly HubTagRecord[]): Record<string, string> {
-  const map: Record<string, string> = {};
-  const sorted = [...tags].sort((a, b) => a.name.localeCompare(b.name));
-  for (const tag of sorted) {
-    map[tag.name] = tag.digest ?? 'unknown';
-  }
-  return map;
-}
-
-function compareRepoStates(prev: readonly RepoSnapshotState[], curr: readonly RepoSnapshotState[]) {
-  const prevMap = new Map(prev.map((r) => [r.slug, r]));
-  const currMap = new Map(curr.map((r) => [r.slug, r]));
-  const added = [...currMap.keys()].filter((k) => !prevMap.has(k));
-  const removed = [...prevMap.keys()].filter((k) => !currMap.has(k));
-  const changed = [...currMap.keys()].filter((k) => {
-    const p = prevMap.get(k);
-    const c = currMap.get(k);
-    return p !== undefined && c !== undefined && canonicalJson(p) !== canonicalJson(c);
+function confineWritePath(ctx: ServiceContext, rawPath: string): string {
+  return resolveConfinedPath(rawPath, {
+    write: true,
+    ...definedFields({
+      dataDir: ctx.runtime.dataDir,
+      isHttp: ctx.isHttpTransport,
+      principalHasMutate: ctx.principalHasMutate,
+    }),
   });
-  return { added, removed, changed, has_drift: added.length + removed.length + changed.length > 0 };
+}
+
+function persistSnapshotFiles(
+  ctx: ServiceContext,
+  outputPath: string,
+  snapshot: NamespaceSnapshot
+): void {
+  const safePath = confineWritePath(ctx, outputPath);
+  const serialized = `${JSON.stringify(redactValue(snapshot), null, 2)}\n`;
+  const written = writeAtomicFile0600(safePath, serialized);
+  writeAtomicFile0600(`${written}.sha256`, `${sha256Hex(serialized)}  ${path.basename(written)}\n`);
 }
 
 export async function diffNamespaceState(ctx: ServiceContext, input: DiffNamespaceInput) {
@@ -85,14 +71,9 @@ export async function diffNamespaceState(ctx: ServiceContext, input: DiffNamespa
     const tags = (
       await hub.paginate<HubTagRecord>(HubEndpoints.listTags(ns, repo.name), { limit: 200 })
     ).items;
-    repoStates.push({
-      slug: `${repo.namespace}/${repo.name}`,
-      is_private: repo.is_private,
-      immutable_enabled: repo.immutable_tags_settings?.enabled === true,
-      tags: buildTagDigestMap(tags),
-    });
+    repoStates.push(buildRepoSnapshotState(repo, tags));
   }
-  const canonicalPayload = canonicalJson({ namespace: ns, repos: repoStates });
+  const canonicalPayload = computeSnapshotCanonicalPayload(ns, repoStates);
   const snapshot: NamespaceSnapshot = {
     schema_version: 1,
     namespace: ns,
@@ -100,27 +81,28 @@ export async function diffNamespaceState(ctx: ServiceContext, input: DiffNamespa
     repos: repoStates,
     sha256: sha256Hex(canonicalPayload),
     ...definedFields({
-      ed25519_signature: signEd25519IfConfigured(canonicalPayload, input.ed25519PrivateKeyFile),
+      ed25519_signature: signEd25519IfConfigured(
+        ctx,
+        canonicalPayload,
+        input.ed25519PrivateKeyFile
+      ),
     }),
   };
 
   if (input.saveSnapshotPath) {
-    const serialized = `${JSON.stringify(redactValue(snapshot), null, 2)}\n`;
-    const written = writeAtomicFile0600(input.saveSnapshotPath, serialized);
-    writeAtomicFile0600(`${written}.sha256`, `${sha256Hex(serialized)}  ${written}\n`);
+    persistSnapshotFiles(ctx, input.saveSnapshotPath, snapshot);
   }
 
   if (!input.baselineFile) {
     return {
       snapshot,
+      truncated: reposPage.truncated,
       drift: { compared: false, has_drift: false, added: [], removed: [], changed: [] },
     };
   }
-  const baseline = JSON.parse(
-    readSecureFileUtf8(input.baselineFile, { requireMode0600: true })
-  ) as NamespaceSnapshot;
+  const baseline = loadAndVerifyBaseline(ctx, input.baselineFile, input.ed25519PublicKeyFile);
   const diff = compareRepoStates(baseline.repos, snapshot.repos);
-  return { snapshot, drift: { compared: true, ...diff } };
+  return { snapshot, truncated: reposPage.truncated, drift: { compared: true, ...diff } };
 }
 
 function mapSarifLevel(finding: PostureFinding): 'error' | 'warning' | 'note' {
@@ -166,6 +148,7 @@ function buildSarifDocument(findings: readonly PostureFinding[]) {
 }
 
 export async function exportComplianceSarif(ctx: ServiceContext, input: ExportSarifInput) {
+  const safeOutputPath = confineWritePath(ctx, input.outputPath);
   const audit = await auditSecurityPosture(
     ctx,
     definedFields({
@@ -176,9 +159,12 @@ export async function exportComplianceSarif(ctx: ServiceContext, input: ExportSa
   );
   const sarif = buildSarifDocument(audit.findings);
   const serialized = `${JSON.stringify(sarif, null, 2)}\n`;
-  const sarifPath = writeAtomicFile0600(input.outputPath, serialized);
+  const sarifPath = writeAtomicFile0600(safeOutputPath, serialized);
   const digest = sha256Hex(serialized);
-  const shaPath = writeAtomicFile0600(`${sarifPath}.sha256`, `${digest}  ${sarifPath}\n`);
+  const shaPath = writeAtomicFile0600(
+    `${sarifPath}.sha256`,
+    `${digest}  ${path.basename(sarifPath)}\n`
+  );
   return {
     sarif_path: sarifPath,
     sha256_path: shaPath,

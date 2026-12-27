@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Tecno Consultores
-# Rule-Zero non-root ephemeral Docker QA runner (works without host make).
+# Rule-Zero non-root ephemeral Docker QA runner (single source of truth for Makefile & CI).
 
 LC_ALL=C
 set -euo pipefail
 
+if [[ "${EUID}" -eq 0 ]] && [ ! -f /.dockerenv ]; then
+  echo "ERROR: Do not run this script as root on the host." >&2
+  exit 1
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="${MCP_DOCKERHUB_REPO_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 NODE_IMAGE="sinfallas/base-node-ionic:26@sha256:6f47c02a88b79e8123ee461b2098fedc553ab253df81e13f9bb9a21e5a6b2a77"
 QA_UID="$(id -u)"
 QA_GID="$(id -g)"
@@ -19,31 +24,41 @@ run_qa_offline() {
 
 run_qa_net() {
   docker run --rm --restart=no \
+    --memory=4g --cpus=2.0 --pids-limit=512 \
     --security-opt=no-new-privileges:true --cap-drop=ALL \
     -u "${QA_UID}:${QA_GID}" \
     -e HOME=/tmp -e NPM_CONFIG_CACHE=/tmp/.npm -e PNPM_HOME=/tmp/.pnpm \
     -e pnpm_config_store_dir=/tmp/.pnpm-store -e pnpm_config_manage_package_manager_versions=false \
-    -e NODE_OPTIONS="--max-old-space-size=4096" \
+    -e NODE_OPTIONS="--max-old-space-size=3072" \
     -v "${REPO_ROOT}:/app" -w /app \
     "${NODE_IMAGE}" "$@"
 }
 
 run_pack() {
-  run_qa_offline sh -c '
-    pnpm run build &&
+  local skip_build="${1:-false}"
+  local build_prefix=""
+  if [ "${skip_build}" != "true" ]; then
+    build_prefix="pnpm run build && "
+  fi
+  run_qa_offline sh -c "${build_prefix}"'
     pnpm pack --dry-run &&
     TMP_DIR=$(mktemp -d /tmp/mcp-dockerhub-smoke.XXXXXX) &&
     trap "rm -rf $TMP_DIR" EXIT &&
     TGZ=$(pnpm pack --pack-destination "$TMP_DIR" | tail -n 1) &&
-    mkdir -p "$TMP_DIR/extract" &&
+    mkdir -p "$TMP_DIR/extract" "$TMP_DIR/bin" &&
     tar -xzf "$TGZ" -C "$TMP_DIR/extract" &&
     test -f "$TMP_DIR/extract/package/dist/cli.js" &&
+    test -f "$TMP_DIR/extract/package/dist/index.js" &&
+    test -f "$TMP_DIR/extract/package/assets/SKILL.md" &&
+    test -f "$TMP_DIR/extract/package/schemas/dockerhub-endpoints-v2.json" &&
     test -f "$TMP_DIR/extract/package/README.md" &&
     test ! -d "$TMP_DIR/extract/package/specs" &&
     test ! -d "$TMP_DIR/extract/package/tests" &&
     node -e "const fs=require(\"node:fs\"),path=require(\"node:path\"),pkg=JSON.parse(fs.readFileSync(\"/app/package.json\",\"utf8\")),out=\"$TMP_DIR/extract/package/node_modules\";fs.mkdirSync(out,{recursive:true});for(const dep of Object.keys(pkg.dependencies||{})){const src=fs.realpathSync(path.join(\"/app/node_modules\",dep)),dst=path.join(out,dep);fs.mkdirSync(path.dirname(dst),{recursive:true});fs.symlinkSync(src,dst);}if(fs.existsSync(path.join(out,\"vitest\"))||fs.existsSync(path.join(out,\"typescript\")))process.exit(1);" &&
-    "$TMP_DIR/extract/package/dist/cli.js" --version &&
-    "$TMP_DIR/extract/package/dist/cli.js" --help >/dev/null
+    ln -s "$TMP_DIR/extract/package/dist/cli.js" "$TMP_DIR/bin/mcp-dockerhub-rest" &&
+    "$TMP_DIR/bin/mcp-dockerhub-rest" --version &&
+    "$TMP_DIR/bin/mcp-dockerhub-rest" --help >/dev/null &&
+    "$TMP_DIR/bin/mcp-dockerhub-rest" doctor --offline --json >/dev/null
   '
 }
 
@@ -52,6 +67,7 @@ case "${CMD}" in
   lock) run_qa_net pnpm install --ignore-scripts ;;
   install) run_qa_net pnpm install --frozen-lockfile --ignore-scripts ;;
   build) run_qa_offline pnpm run build ;;
+  typecheck) run_qa_offline pnpm run typecheck ;;
   lint)
     run_qa_offline sh -c "pnpm run typecheck && pnpm run lint"
     bash "${REPO_ROOT}/scripts/verificar-secretos.sh"
@@ -67,14 +83,14 @@ case "${CMD}" in
     bash "${REPO_ROOT}/scripts/verificar-secretos.sh"
     bash "${REPO_ROOT}/scripts/auditar-infra.sh"
     ;;
-  pack) run_pack ;;
+  pack) run_pack false ;;
   all)
     run_qa_offline sh -c "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test:unit"
     bash "${REPO_ROOT}/scripts/verificar-secretos.sh"
-    run_pack
+    run_pack true
     ;;
   -h | --help)
-    echo "Usage: ./scripts/qa.sh [lock|install|build|lint|format|format:write|unit|mutation|security|pack|all]"
+    echo "Usage: ./scripts/qa.sh [lock|install|build|typecheck|lint|format|format:write|unit|mutation|security|pack|all]"
     ;;
   *)
     echo "ERROR: Unknown target '${CMD}'" >&2

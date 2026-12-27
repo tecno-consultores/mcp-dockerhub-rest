@@ -14,7 +14,7 @@ export default defineConfig({
       reporter: ['text', 'lcov', 'json-summary'],
       reportsDirectory: './coverage',
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.d.ts', 'src/**/types.ts', 'src/index.ts'],
+      exclude: ['src/**/*.d.ts', 'src/**/types.ts'],
       thresholds: {
         perFile: true,
         lines: 95,

@@ -43,7 +43,7 @@ describe('Wave 2 Real MCP SDK InMemoryTransport Contract (REQ-012..REQ-015, REQ-
       runtime,
       hubDeps: { baseUrl, allowLocalOrigin: baseUrl },
       ociDeps: { authBaseUrl: baseUrl, registryBaseUrl: baseUrl, allowLocalOrigin: baseUrl },
-      dnsResolver: async () => [{ address: '203.0.113.10' }],
+      dnsResolver: async () => [{ address: '93.184.216.34' }],
     });
     const [ct, st] = InMemoryTransport.createLinkedPair();
     await created.server.connect(st);
@@ -254,14 +254,14 @@ describe('Wave 2 Real MCP SDK InMemoryTransport Contract (REQ-012..REQ-015, REQ-
         ).data.enabled
       ).toBe(true);
 
-      // Delete tag plan (protected tag excluded vs deletable tag + partial failure test)
+      // Delete tag plan on D2-protected single tag throws GUARDRAIL_BLOCKED (strict REQ-016)
       const protTagPlan = await call('hub_delete_tag_plan', {
         namespace: 'acme',
         repository: 'webapp',
         tag: 'latest',
       });
-      expect(protTagPlan.data.targets).toHaveLength(0);
-      expect(protTagPlan.data.skipped_protected[0].reason).toBe('D2_PROTECTED_LATEST');
+      expect(protTagPlan.ok).toBe(false);
+      expect(protTagPlan.error?.code).toBe('GUARDRAIL_BLOCKED');
 
       fake.tags.get('acme/webapp')!.push(
         {
@@ -370,6 +370,30 @@ describe('Wave 2 Real MCP SDK InMemoryTransport Contract (REQ-012..REQ-015, REQ-
           await call('hub_execute_safe_plan', {
             plan_id: revokePlan.plan_id,
             signature: revokePlan.signature,
+          })
+        ).data.results[0].status
+      ).toBe('REVOKED');
+
+      // Organization Access Token (OAT) lifecycle via org parameter
+      const newOat = await call('hub_create_access_token', {
+        org: 'acme',
+        token_label: 'org-ci-oat',
+        scopes: ['repo:read'],
+      });
+      expect(newOat.ok).toBe(true);
+      expect(JSON.stringify(newOat)).not.toContain('dckr_' + 'oat_');
+      expect((await call('hub_list_access_tokens', { org: 'acme' })).data.items).toHaveLength(1);
+      const revokeOatPlan = (
+        await call('hub_revoke_access_token_plan', {
+          org: 'acme',
+          token_uuid: '44444444-4444-4444-8444-444444444444',
+        })
+      ).data;
+      expect(
+        (
+          await call('hub_execute_safe_plan', {
+            plan_id: revokeOatPlan.plan_id,
+            signature: revokeOatPlan.signature,
           })
         ).data.results[0].status
       ).toBe('REVOKED');

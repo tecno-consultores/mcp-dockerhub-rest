@@ -2,13 +2,18 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import { HubEndpoints } from '../client/endpoints.js';
+import { validationError } from '../security/errors.js';
 import {
   assertD1ProtectedRepo,
   assertD5RepoDeleteAllowed,
   assertWriteEnabled,
 } from '../security/guardrails.js';
 import type { SignedSafePlan } from '../security/safeMode.js';
-import { validateNamespace, validateRepository } from '../security/validators.js';
+import {
+  sanitizePromptText,
+  validateNamespace,
+  validateRepository,
+} from '../security/validators.js';
 import { definedFields } from '../utils/compact.js';
 import type { HubRepoRecord, ServiceContext } from './types.js';
 
@@ -52,9 +57,25 @@ function summarizeRepo(repo: HubRepoRecord) {
     star_count: repo.star_count ?? 0,
     pull_count: repo.pull_count ?? 0,
     ...definedFields({
-      description: repo.description,
+      description:
+        repo.description !== undefined ? sanitizePromptText(repo.description, 256) : undefined,
       last_updated: repo.last_updated,
       immutable_tags_enabled: repo.immutable_tags_settings?.enabled,
+    }),
+  };
+}
+
+function sanitizePublicRepo(repo: HubRepoRecord): HubRepoRecord {
+  if (repo.is_private) return repo;
+  return {
+    ...repo,
+    ...definedFields({
+      description:
+        repo.description !== undefined ? sanitizePromptText(repo.description, 512) : undefined,
+      full_description:
+        repo.full_description !== undefined
+          ? sanitizePromptText(repo.full_description, 25_000)
+          : undefined,
     }),
   };
 }
@@ -86,7 +107,8 @@ export async function getRepository(
   const ns = validateNamespace(namespace);
   const repo = validateRepository(repository);
   const { hub } = ctx.getBundle(accountId);
-  return hub.get<HubRepoRecord>(HubEndpoints.repo(ns, repo));
+  const record = await hub.get<HubRepoRecord>(HubEndpoints.repo(ns, repo));
+  return sanitizePublicRepo(record);
 }
 
 export async function createRepository(ctx: ServiceContext, input: CreateRepoInput) {
@@ -136,7 +158,17 @@ export async function updateRepository(ctx: ServiceContext, input: UpdateRepoInp
     description: input.description,
     full_description: input.fullDescription,
   });
-  return hub.patch<HubRepoRecord>(HubEndpoints.repo(ns, repo), body, { authRequired: true });
+  const updated = await hub.patch<HubRepoRecord>(HubEndpoints.repo(ns, repo), body, {
+    authRequired: true,
+  });
+  ctx.auditLogger.record({
+    event: 'repo.update',
+    account: account.id,
+    action: 'update_repository',
+    outcome: 'EXECUTED',
+    details: { repository: `${ns}/${repo}`, updated_fields: Object.keys(body) },
+  });
+  return updated;
 }
 
 export async function setRepositoryPrivacy(
@@ -162,6 +194,13 @@ export async function setRepositoryPrivacy(
       { is_private: true },
       { authRequired: true }
     );
+    ctx.auditLogger.record({
+      event: 'repo.privacy',
+      account: account.id,
+      action: 'set_repository_privacy',
+      outcome: 'EXECUTED',
+      details: { repository: `${ns}/${repo}`, is_private: true },
+    });
     return { mode: 'APPLIED', repository: updated };
   }
   const current = await hub.get<HubRepoRecord>(HubEndpoints.repo(ns, repo));
@@ -185,10 +224,10 @@ export async function planDeleteRepository(
   const repo = validateRepository(input.repository);
   const slug = `${ns}/${repo}`;
   const { account, hub } = ctx.getBundle(input.account);
-  assertD5RepoDeleteAllowed(ctx.runtime, account, ctx.activeProfile);
+  assertD5RepoDeleteAllowed(ctx.runtime, account, ctx.activeProfile, ctx.principalHasMutate);
   assertD1ProtectedRepo(slug, ctx.runtime, account, false);
   if (input.confirmSlug.trim() !== slug) {
-    throw new Error(`confirmSlug must exactly match "${slug}".`);
+    throw validationError(`confirmSlug must exactly match "${slug}".`);
   }
   const existing = await hub.get<HubRepoRecord>(HubEndpoints.repo(ns, repo));
   return ctx.planner.createPlan({

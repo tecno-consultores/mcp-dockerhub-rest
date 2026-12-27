@@ -36,30 +36,36 @@ QA_UID="$(id -u)"
 QA_GID="$(id -g)"
 
 if command -v git >/dev/null 2>&1 && git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  while IFS= read -r env_candidate; do
-    [ -z "${env_candidate}" ] && continue
-    case "${env_candidate}" in
-      .env.example | */.env.example | *.example | *.template) continue ;;
+  while IFS= read -r secret_candidate; do
+    [ -z "${secret_candidate}" ] && continue
+    case "${secret_candidate}" in
+      .env.example | */.env.example | *.example | *.template | tests/*) continue ;;
       *)
-        echo "ERROR: Local secret file '${env_candidate}' is tracked in git!" >&2
+        echo "ERROR: Local secret/inventory file '${secret_candidate}' is tracked in git!" >&2
         exit 1
         ;;
     esac
-  done < <(git -C "${REPO_ROOT}" ls-files '.env*' '**/.env*')
+  done < <(git -C "${REPO_ROOT}" ls-files '.env*' '**/.env*' 'accounts.yaml' 'accounts.yml' 'accounts.json' 'rbac.yaml' 'rbac.yml' 'rbac.json' '*.pem' '*.key')
 fi
 
-while IFS= read -r -d '' local_env; do
-  base_env="$(basename "${local_env}")"
-  case "${base_env}" in
+while IFS= read -r -d '' local_secret; do
+  base_name="$(basename "${local_secret}")"
+  case "${base_name}" in
     *.example | *.template | *.sample) continue ;;
   esac
-  mode_oct="$(stat -c '%a' "${local_env}" 2>/dev/null || stat -f '%Lp' "${local_env}" 2>/dev/null || echo "")"
+  mode_oct="$(stat -c '%a' "${local_secret}" 2>/dev/null || stat -f '%Lp' "${local_secret}" 2>/dev/null || echo "")"
   if [ -n "${mode_oct}" ] && [ $((8#${mode_oct} & 8#077)) -ne 0 ]; then
-    echo "ERROR: Local secret file '${local_env}' has unsafe permissions ${mode_oct}; chmod 0600 required (SEG-01)." >&2
+    echo "ERROR: Local secret file '${local_secret}' has unsafe permissions ${mode_oct}; chmod 0600 required (SEG-01)." >&2
     exit 1
   fi
-done < <(find "${REPO_ROOT}" -maxdepth 3 \( -name '.env' -o -name '.env.*' \) -type f \
-  -not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/.agents/*' -not -path '*/tests/*' -print0 2>/dev/null)
+done < <(find "${REPO_ROOT}" -maxdepth 3 \
+  \( -name '.env' -o -name '.env.*' -o -name 'accounts.yaml' -o -name 'accounts.yml' -o -name 'accounts.json' -o -name 'rbac.yaml' -o -name 'rbac.yml' -o -name 'rbac.json' \) \
+  -type f -not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/.agents/*' -not -path '*/tests/*' -print0 2>/dev/null)
+
+if [ "${MCP_DOCKERHUB_SKIP_TRIVY:-false}" = "true" ]; then
+  echo "✅ [QA-11X] Local git/permission secret checks clean (Trivy skipped by test override)."
+  exit 0
+fi
 
 echo "▶ [QA-11X] Running offline Trivy secret scan..."
 docker run --rm --restart=no --network none \
@@ -68,7 +74,7 @@ docker run --rm --restart=no --network none \
   -e HOME=/tmp \
   -v "${REPO_ROOT}:/app:ro" -w /app \
   "${TRIVY_IMAGE}" fs --scanners secret --severity HIGH,CRITICAL --exit-code 1 \
-  --skip-files .env,.env.local,.env.deploy \
+  --skip-files .env,.env.local,.env.deploy,accounts.yaml,accounts.yml,accounts.json,rbac.yaml,rbac.yml,rbac.json \
   --skip-dirs node_modules,dist,coverage,.stryker-tmp,.git,reports,.agents/.cache \
   /app
 

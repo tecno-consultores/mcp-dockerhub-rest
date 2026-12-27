@@ -334,11 +334,12 @@ function buildWebhookTokenOrgWriteTools(): ToolDefinition[] {
       name: 'hub_create_access_token',
       title: 'Create Access Token (D6)',
       description:
-        'Create a Docker Hub PAT (requires admin-ops + DOCKERHUB_ALLOW_TOKEN_MUTATIONS=true).',
+        'Create a Docker Hub PAT or OAT (when org is specified; requires admin-ops + DOCKERHUB_ALLOW_TOKEN_MUTATIONS=true).',
       minProfile: 'admin-ops',
       annotations: WRITE_NON_DESTR,
       inputSchema: {
         account: OPT_ACCOUNT,
+        org: z.string().min(2).max(255).optional(),
         token_label: z.string().min(1).max(128),
         scopes: z.array(z.string().min(1).max(64)).min(1),
         expires_at: z.string().optional(),
@@ -349,6 +350,7 @@ function buildWebhookTokenOrgWriteTools(): ToolDefinition[] {
           scopes: args['scopes'] as string[],
           ...definedFields({
             account: args['account'] as string | undefined,
+            org: args['org'] as string | undefined,
             expiresAt: args['expires_at'] as string | undefined,
           }),
         }),
@@ -357,11 +359,12 @@ function buildWebhookTokenOrgWriteTools(): ToolDefinition[] {
       name: 'hub_revoke_access_token_plan',
       title: 'Plan Access Token Revocation (D6, D7)',
       description:
-        'Generate HMAC-signed Safe Mode plan to revoke a PAT (D7 hard-blocks revoking the active session token).',
+        'Generate HMAC-signed Safe Mode plan to revoke a PAT or OAT (D7 hard-blocks revoking the active session token).',
       minProfile: 'admin-ops',
       annotations: PLAN_ANNOTATIONS,
       inputSchema: {
         account: OPT_ACCOUNT,
+        org: z.string().min(2).max(255).optional(),
         token_uuid: z.string().min(36).max(36),
         token_label: z.string().optional(),
       },
@@ -370,6 +373,7 @@ function buildWebhookTokenOrgWriteTools(): ToolDefinition[] {
           tokenUuid: args['token_uuid'] as string,
           ...definedFields({
             account: args['account'] as string | undefined,
+            org: args['org'] as string | undefined,
             tokenLabel: args['token_label'] as string | undefined,
           }),
         }),

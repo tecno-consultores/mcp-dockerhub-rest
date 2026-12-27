@@ -11,15 +11,23 @@
     "src/security/fileGuard.ts",
     "src/security/validators.ts",
     "src/security/redactor.ts",
+    "src/security/ipRange.ts",
+    "src/security/pathConfinement.ts",
     "src/security/ssrfGuard.ts",
     "src/security/guardrails.ts",
+    "src/security/safePlanJournal.ts",
     "src/security/safeMode.ts",
     "src/security/auditLog.ts",
+    "src/config/env.ts",
     "src/client/endpoints.ts",
     "src/client/circuitBreaker.ts",
     "src/client/rateLimiter.ts",
     "src/services/pruneService.ts",
+    "src/services/safePlanExecutor.ts",
+    "src/services/snapshotHelper.ts",
     "src/http/auth.ts",
+    "src/http/middleware.ts",
+    "src/http/metrics.ts",
     "src/mcp/outputEnvelope.ts"
   ],
   "incremental": true,
@@ -29,7 +37,7 @@
   "jsonReporter": {
     "fileName": ".agents/.cache/stryker/mutation.json"
   },
-  "concurrency": 3,
+  "concurrency": 2,
   "timeoutMS": 5000,
   "thresholds": {
     "high": 85,

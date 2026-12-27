@@ -8,9 +8,11 @@ import type { HubClientDeps } from '../client/hubClient.js';
 import type { OciClientDeps } from '../client/ociClient.js';
 import type { RuntimeConfig } from '../config/inventory.js';
 import { ALL_TOOL_PROFILES } from '../config/profiles.js';
-import { createDockerHubMcpServer, createServiceContext } from '../mcp/server.js';
+import { buildAccountBundles, createDockerHubMcpServer } from '../mcp/server.js';
 import { AuditLogger } from '../security/auditLog.js';
+import { redactErrorMessage } from '../security/redactor.js';
 import { HybridSafeModePlanner } from '../security/safeMode.js';
+import type { AccountBundle } from '../services/types.js';
 import { definedFields } from '../utils/compact.js';
 import { PACKAGE_NAME, PACKAGE_VERSION } from '../version.js';
 import { HttpAuthenticator, type AuthenticatedPrincipal, type HttpAuthConfig } from './auth.js';
@@ -67,24 +69,50 @@ function sendJson(
   res.end(JSON.stringify(payload));
 }
 
-function readParamName(params: unknown): string {
-  if (typeof params !== 'object' || params === null) return '';
-  const name = (params as { readonly name?: unknown }).name;
-  return typeof name === 'string' ? name : '';
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null;
 }
 
-function extractCalledToolName(body: unknown): string {
-  if (typeof body !== 'object' || body === null) return '';
-  const rec = body as { readonly method?: unknown; readonly params?: unknown };
-  return rec.method === 'tools/call' ? readParamName(rec.params) : '';
+function extractToolCallParamsObject(body: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(body) || body['method'] !== 'tools/call') return undefined;
+  return isRecord(body['params']) ? body['params'] : undefined;
+}
+
+function readToolCallParams(body: unknown): {
+  readonly name: string;
+  readonly args: Record<string, unknown>;
+} {
+  const params = extractToolCallParamsObject(body);
+  if (!params) return { name: '', args: {} };
+  return {
+    name: typeof params['name'] === 'string' ? params['name'] : '',
+    args: isRecord(params['arguments']) ? params['arguments'] : {},
+  };
+}
+
+function isFileWritingReadTool(name: string, args: Record<string, unknown>): boolean {
+  if (name === 'hub_export_compliance_sarif') return true;
+  return name === 'hub_diff_namespace_state' && Boolean(args['save_snapshot_path']);
 }
 
 function isMutatingJsonRpcCall(body: unknown): boolean {
-  return MUTATING_TOOL_NAMES.has(extractCalledToolName(body));
+  const { name, args } = readToolCallParams(body);
+  return MUTATING_TOOL_NAMES.has(name) || isFileWritingReadTool(name, args);
 }
 
 function principalCanMutate(principal: AuthenticatedPrincipal): boolean {
   return principal.scopes.has('dockerhub:mutate') || principal.scopes.has('dockerhub:admin');
+}
+
+function buildSharedBundles(options: StreamableHttpServerOptions): Map<string, AccountBundle> {
+  return buildAccountBundles({
+    runtime: options.runtime,
+    ...definedFields({
+      hubDeps: options.hubDeps,
+      ociDeps: options.ociDeps,
+      nowMs: options.nowMs,
+    }),
+  });
 }
 
 export class HardenedStreamableHttpServer {
@@ -94,6 +122,7 @@ export class HardenedStreamableHttpServer {
   private readonly metrics = new HttpMetricsRegistry();
   private readonly auditLogger: AuditLogger;
   private readonly planner: HybridSafeModePlanner;
+  private readonly sharedBundles: Map<string, AccountBundle>;
   private readonly allowedHosts: readonly string[];
   private readonly allowedCidrs: readonly string[];
   private server?: http.Server;
@@ -110,8 +139,13 @@ export class HardenedStreamableHttpServer {
     );
     this.auditLogger = new AuditLogger(options.runtime.auditLogFile);
     this.planner = new HybridSafeModePlanner(
-      definedFields({ signingSecret: options.runtime.planSigningSecret, nowMs: options.nowMs })
+      definedFields({
+        signingSecret: options.runtime.planSigningSecret,
+        journalFile: options.runtime.planJournalFile,
+        nowMs: options.nowMs,
+      })
     );
+    this.sharedBundles = buildSharedBundles(options);
     this.allowedHosts = options.allowedHosts ?? ['localhost', '127.0.0.1'];
     this.allowedCidrs = options.allowedCidrs ?? ['127.0.0.1/32', '::1/128'];
   }
@@ -120,7 +154,7 @@ export class HardenedStreamableHttpServer {
     const host = this.options.host ?? '127.0.0.1';
     const port = this.options.port ?? 3000;
     this.server = http.createServer((req, res) => {
-      void this.handleRequest(req, res);
+      void this.handleRequestSafe(req, res);
     });
     await new Promise<void>((resolve) => {
       this.server!.listen(port, host, () => resolve());
@@ -140,6 +174,43 @@ export class HardenedStreamableHttpServer {
     await new Promise<void>((resolve) => srv.close(() => resolve()));
   }
 
+  private async handleRequestSafe(
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ): Promise<void> {
+    try {
+      await this.handleRequest(req, res);
+    } catch (err) {
+      const msg = redactErrorMessage(err);
+      this.recordSafeError(req, res, msg);
+    }
+  }
+
+  private recordSafeError(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    message: string
+  ): void {
+    const { method, route } = this.getMethodAndRoute(req);
+    if (!res.headersSent) {
+      this.respond(res, {
+        method,
+        route,
+        status: 500,
+        payload: { error: 'Internal server error' },
+      });
+    }
+    try {
+      this.auditLogger.record({
+        event: 'http.internal_error',
+        outcome: 'ERROR',
+        details: { message },
+      });
+    } catch {
+      // Avoid cascading error loops if audit sink itself threw
+    }
+  }
+
   private respond(res: http.ServerResponse, reply: JsonReply): void {
     this.metrics.recordRequest(reply.method, reply.route, reply.status);
     sendJson(res, reply.status, reply.payload);
@@ -149,21 +220,25 @@ export class HardenedStreamableHttpServer {
     readonly method: string;
     readonly route: string;
   } {
-    return { method: req.method!, route: req.url!.split('?')[0]! };
+    return { method: req.method ?? 'GET', route: (req.url ?? '/').split('?')[0]! };
   }
 
   private authenticateRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    route: string
+    meta: { readonly method: string; readonly route: string }
   ): AuthenticatedPrincipal | undefined {
     try {
       return this.authenticator.authenticate(req.headers.authorization);
     } catch {
-      this.auditLogger.record({ event: 'http.auth.deny', outcome: 'DENY', details: { route } });
+      this.auditLogger.record({
+        event: 'http.auth.deny',
+        outcome: 'DENY',
+        details: { route: meta.route },
+      });
       this.respond(res, {
-        method: req.method!,
-        route,
+        method: meta.method,
+        route: meta.route,
         status: 401,
         payload: { error: 'Unauthorized' },
       });
@@ -174,15 +249,19 @@ export class HardenedStreamableHttpServer {
   private enforceNetworkAllowlists(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    route: string
+    meta: { readonly method: string; readonly route: string }
   ): boolean {
     const hostOk = isHostAllowed(req.headers.host, this.allowedHosts);
     const ipOk = isClientIpAllowed(req.socket.remoteAddress, this.allowedCidrs);
     if (hostOk && ipOk) return true;
-    this.auditLogger.record({ event: 'http.allowlist.deny', outcome: 'DENY', details: { route } });
+    this.auditLogger.record({
+      event: 'http.allowlist.deny',
+      outcome: 'DENY',
+      details: { route: meta.route },
+    });
     this.respond(res, {
-      method: req.method!,
-      route,
+      method: meta.method,
+      route: meta.route,
       status: 403,
       payload: { error: 'Forbidden host or client CIDR' },
     });
@@ -190,11 +269,11 @@ export class HardenedStreamableHttpServer {
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const { method, route } = this.getMethodAndRoute(req);
-    if (!this.enforceNetworkAllowlists(req, res, route)) return;
-    const principal = this.authenticateRequest(req, res, route);
+    const meta = this.getMethodAndRoute(req);
+    if (!this.enforceNetworkAllowlists(req, res, meta)) return;
+    const principal = this.authenticateRequest(req, res, meta);
     if (!principal) return;
-    await this.routeAuthenticated(req, res, { method, route }, principal);
+    await this.routeAuthenticated(req, res, meta, principal);
   }
 
   private handleHealthz(res: http.ServerResponse): void {
@@ -261,14 +340,10 @@ export class HardenedStreamableHttpServer {
       });
       return;
     }
-    const ctx = createServiceContext({
-      runtime: this.options.runtime,
-      ...definedFields({ hubDeps: this.options.hubDeps, ociDeps: this.options.ociDeps }),
-    });
     applySecurityHeaders(res);
     this.metrics.recordRequest('GET', '/metrics', 200);
     res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' });
-    res.end(this.metrics.renderPrometheus(ctx.listBundles()));
+    res.end(this.metrics.renderPrometheus([...this.sharedBundles.values()]));
   }
 
   private async handleMcpPost(
@@ -292,6 +367,15 @@ export class HardenedStreamableHttpServer {
         route: '/mcp',
         status: bodyRes.status,
         payload: { error: bodyRes.message },
+      });
+      return;
+    }
+    if (Array.isArray(bodyRes.body)) {
+      this.respond(res, {
+        method: 'POST',
+        route: '/mcp',
+        status: 400,
+        payload: { error: 'JSON-RPC batch arrays are forbidden on /mcp.' },
       });
       return;
     }
@@ -342,6 +426,8 @@ export class HardenedStreamableHttpServer {
     const created = createDockerHubMcpServer({
       runtime: this.options.runtime,
       principalHasMutate: principalCanMutate(principal),
+      isHttpTransport: true,
+      sharedBundles: this.sharedBundles,
       planner: this.planner,
       auditLogger: this.auditLogger,
       ...definedFields({

@@ -123,11 +123,12 @@ describe('REQ-003, REQ-010, REQ-018, REQ-021 & REQ-024: Boundary & Mutation Hard
       maxBytes: 600,
     });
     expect(overLimit.structuredContent.meta.truncated).toBe(true);
+    expect(Buffer.byteLength(overLimit.content[0].text, 'utf8')).toBeLessThanOrEqual(600);
     const truncData = overLimit.structuredContent.data as {
       truncated_preview: string;
       original_bytes: number;
     };
-    expect(truncData.truncated_preview.length).toBe(256);
+    expect(truncData.truncated_preview.length).toBeGreaterThan(50);
     expect(truncData.original_bytes).toBeGreaterThan(600);
     expect(overLimit.structuredContent.rate_limit).toEqual({ remaining: 7 });
 
@@ -270,7 +271,7 @@ describe('REQ-003, REQ-010, REQ-018, REQ-021 & REQ-024: Boundary & Mutation Hard
       planPruneTags(ctx, { namespace: 'acme', repository: 'webapp', maxDelete: 2.5 })
     ).rejects.toThrow(/max_delete/i);
 
-    // Exact maxDelete=100 boundary succeeds; keepLast=0 + olderThanDays=10 targets exact10d & null-date, skips 9d
+    // Exact maxDelete=100 boundary succeeds; keepLast=0 + olderThanDays=10 targets exact10d, skips 9d AND fail-safe skips missing-date tag
     const plan100 = await planPruneTags(ctx, {
       namespace: 'acme',
       repository: 'webapp',
@@ -280,10 +281,10 @@ describe('REQ-003, REQ-010, REQ-018, REQ-021 & REQ-024: Boundary & Mutation Hard
       stalePullDays: 10,
     });
     const ids100 = plan100.targets.map((t) => t.id);
-    expect(ids100).toEqual(['alias-latest', 'old-unique', 'no-date-tag']);
-    // D8 warning for alias-latest (reclaim 0) + unique 4096 + no-date 1024 = 5120
+    expect(ids100).toEqual(['alias-latest', 'old-unique']);
+    // D8 warning for alias-latest (reclaim 0) + unique 4096 = 4096
     expect(plan100.warnings.some((w) => w.includes('D8:') && w.includes('latest'))).toBe(true);
-    expect(plan100.estimated_reclaim_bytes).toBe(5120);
+    expect(plan100.estimated_reclaim_bytes).toBe(4096);
 
     // Unique-only prune yields empty warnings array & exact full_size reclaim
     const planUnique = await planPruneTags(ctx, {

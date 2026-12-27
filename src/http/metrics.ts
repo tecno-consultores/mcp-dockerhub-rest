@@ -3,6 +3,22 @@
 
 import type { AccountBundle } from '../services/types.js';
 
+const KNOWN_ROUTES = new Set(['/mcp', '/healthz', '/metrics']);
+const KNOWN_METHODS = new Set(['GET', 'POST', 'HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+
+function escapePromLabel(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n');
+}
+
+export function normalizeMetricRoute(route: string): string {
+  return KNOWN_ROUTES.has(route) ? route : '/other';
+}
+
+function normalizeMetricMethod(method: string): string {
+  const upper = method.toUpperCase();
+  return KNOWN_METHODS.has(upper) ? upper : 'OTHER';
+}
+
 function renderRequestLines(requests: ReadonlyMap<string, number>): string[] {
   const lines = [
     '# HELP mcp_dockerhub_http_requests_total Total HTTP requests handled by route and status',
@@ -11,7 +27,7 @@ function renderRequestLines(requests: ReadonlyMap<string, number>): string[] {
   for (const [key, count] of requests.entries()) {
     const [method, route, status] = key.split('|');
     lines.push(
-      `mcp_dockerhub_http_requests_total{method="${method!}",route="${route!}",status="${status!}"} ${String(count)}`
+      `mcp_dockerhub_http_requests_total{method="${escapePromLabel(method!)}",route="${escapePromLabel(route!)}",status="${escapePromLabel(status!)}"} ${String(count)}`
     );
   }
   return lines;
@@ -25,7 +41,7 @@ function renderErrorLines(errors: ReadonlyMap<string, number>): string[] {
   for (const [key, count] of errors.entries()) {
     const [route, status] = key.split('|');
     lines.push(
-      `mcp_dockerhub_http_errors_total{route="${route!}",status="${status!}"} ${String(count)}`
+      `mcp_dockerhub_http_errors_total{route="${escapePromLabel(route!)}",status="${escapePromLabel(status!)}"} ${String(count)}`
     );
   }
   return lines;
@@ -39,7 +55,7 @@ function pushSurfaceGauge(
 ): void {
   if (remaining !== undefined) {
     lines.push(
-      `mcp_dockerhub_rate_limit_remaining{account="${accountId}",surface="${surface}"} ${String(remaining)}`
+      `mcp_dockerhub_rate_limit_remaining{account="${escapePromLabel(accountId)}",surface="${escapePromLabel(surface)}"} ${String(remaining)}`
     );
   }
 }
@@ -62,10 +78,12 @@ export class HttpMetricsRegistry {
   private readonly errors = new Map<string, number>();
 
   recordRequest(method: string, route: string, status: number): void {
-    const key = `${method}|${route}|${String(status)}`;
+    const safeMethod = normalizeMetricMethod(method);
+    const safeRoute = normalizeMetricRoute(route);
+    const key = `${safeMethod}|${safeRoute}|${String(status)}`;
     this.requests.set(key, (this.requests.get(key) ?? 0) + 1);
     if (status >= 400) {
-      const errKey = `${route}|${String(status)}`;
+      const errKey = `${safeRoute}|${String(status)}`;
       this.errors.set(errKey, (this.errors.get(errKey) ?? 0) + 1);
     }
   }

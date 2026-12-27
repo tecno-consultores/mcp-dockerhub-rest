@@ -6,6 +6,11 @@
 LC_ALL=C
 set -euo pipefail
 
+if [[ "${EUID}" -eq 0 ]] && [ ! -f /.dockerenv ]; then
+  echo "ERROR: Do not run this script as root on the host." >&2
+  exit 1
+fi
+
 DEEP_CLEAN=false
 INCLUDE_REPORTS=false
 

@@ -54,6 +54,7 @@ export interface HubAccessTokenRecord {
   readonly token_label: string;
   readonly scopes: readonly string[];
   readonly is_active: boolean;
+  readonly is_current_session?: boolean;
   readonly created_at?: string;
   readonly last_used?: string | null;
   readonly expires_at?: string | null;
@@ -71,6 +72,7 @@ export interface ServiceContext {
   readonly planner: HybridSafeModePlanner;
   readonly auditLogger: AuditLogger;
   readonly principalHasMutate?: boolean;
+  readonly isHttpTransport?: boolean;
   readonly dnsResolver?: DnsResolver;
   readonly nowMs: () => number;
   readonly getBundle: (accountId?: string) => AccountBundle;

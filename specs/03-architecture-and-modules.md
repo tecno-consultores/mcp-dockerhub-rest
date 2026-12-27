@@ -13,28 +13,29 @@
 
 ```mermaid
 flowchart TD
-    Agent["AI Agent / MCP Client / Human CLI"] --> Entry["cli.ts (12 Subcommands + TTY Anti-Hang)"]
-    Entry --> Stdio["mcp/stdioTransport.ts"]
-    Entry --> Http["http/streamableServer.ts (Auth + RBAC/JWT + OSHP + /metrics)"]
+    Agent["AI Agent / MCP Client / Human CLI"] --> Entry["cli.ts + cli/entry.ts (13 Subcommands + Symlink + TTY Anti-Hang)"]
+    Entry --> Stdio["@modelcontextprotocol/sdk StdioServerTransport"]
+    Entry --> Http["http/streamableServer.ts (Auth + RBAC/JWT + OSHP + Persistent Bundles + /metrics)"]
     Entry --> DirectCli["cli/commands/* (--json / --quiet-ok)"]
 
-    Stdio --> Registry["mcp/toolRegistry.ts (36 Tools · 4 Profiles · Zod · Envelopes)"]
+    Stdio --> Registry["mcp/toolRegistry.ts + toolsRead/Write (36 Tools · 4 Profiles · Zod · Envelopes)"]
     Http --> Registry
-    Registry --> Guard["security/guardrails.ts (D1-D8 + Hybrid Safe Mode HMAC)"]
+    Registry --> Guard["security/guardrails.ts + safeMode.ts + safePlanJournal.ts (D1-D8 + HMAC 0600)"]
     DirectCli --> Guard
 
-    Guard --> Services["services/* (repos, tags, prune, immutable, webhooks, tokens, orgs, secops, ops11x)"]
+    Guard --> Services["services/* (repos, tags, prune, immutable, webhooks, tokens/OAT, orgs, postureRules, snapshotHelper)"]
     Services --> HubClient["client/hubClient.ts (Single-Flight /v2/auth/token · RateLimit · CircuitBreaker)"]
-    Services --> OciClient["client/ociClient.ts (Scoped auth.docker.io Bearer · Manifests/Referrers)"]
-    Services --> LocalStore["security/fileGuard.ts (0600 Inventory, SARIF 2.1.0, Drift, Audit NDJSON)"]
+    Services --> OciClient["client/ociClient.ts (Scoped auth.docker.io Bearer · Multi-Arch Child Config · 401/429/CB)"]
+    Services --> LocalStore["security/fileGuard.ts + pathConfinement.ts (0600 + DOCKERHUB_DATA_DIR)"]
 
-    HubClient --> NetGuard["security/ssrfGuard.ts (HTTPS :443 Allowlist · Anti-SSRF DNS · Offline Mode)"]
+    HubClient --> NetGuard["security/ssrfGuard.ts + ipRange.ts (undici.Agent DNS Pinning · 307 Strip · Chunked Cap · Offline)"]
     OciClient --> NetGuard
     Services --> Redactor["security/redactor.ts (SEC-06 / SEC-10 Fail-Closed Recursive Scrub)"]
 
     NetGuard --> HubAPI["https://hub.docker.com/v2"]
     NetGuard --> OciAuth["https://auth.docker.io/token"]
     NetGuard --> OciReg["https://registry-1.docker.io/v2"]
+    NetGuard --> OciCdn["Signed OCI Blob CDNs (307, Authorization stripped)"]
 ```
 
 ---
@@ -51,45 +52,56 @@ src/
 │   ├── inventory.ts              # Inventario multi-cuenta YAML/JSON 0600 (solo *_env)
 │   └── profiles.ts               # Definición de los 4 perfiles (sre-ro, release-ops, admin-ops, full)
 ├── security/
-│   ├── fileGuard.ts              # Verificación POSIX <=0600, O_NOFOLLOW/anti-symlink, escrituras atómicas
-│   ├── validators.ts             # Regex estrictas (namespace, repo, tag, digest, UUID, ReDoS guard)
+│   ├── errors.ts                 # Jerarquía tipada DockerHubError con exitCode CLI
+│   ├── fileGuard.ts              # Verificación POSIX <=0600, anti-symlink, escrituras atómicas, assertNoCleartextSecrets
+│   ├── pathConfinement.ts        # Confinamiento DOCKERHUB_DATA_DIR y gate RBAC HTTP para archivos locales
+│   ├── ipRange.ts                # Clasificación IPv4/IPv6 BigInt 128-bit, IPv4-mapped, TEST-NET, NAT64 y CIDR
+│   ├── validators.ts             # Regex estrictas (namespace, repo, tag, digest, UUID, webhook slug, ReDoS guard)
 │   ├── redactor.ts               # Redactor fail-closed SEC-06/SEC-10 (claves exactas + PAT/OAT/JWT/URL)
-│   ├── ssrfGuard.ts              # Allowlist HTTPS :443, DNS anti-SSRF, DOCKERHUB_OFFLINE=true
-│   ├── guardrails.ts             # Motor D1-D8 (repos protegidos, latest/SemVer/N-1, inmutables, D7)
-│   ├── safeMode.ts               # Planificador y verificador HMAC-SHA256 (TTL <=300s, anti-replay)
+│   ├── ssrfGuard.ts              # Allowlist HTTPS :443, undici.Agent DNS pinning, strip 307, streaming cap, offline
+│   ├── guardrails.ts             # Motor D1-D8 (repos protegidos, latest/SemVer/N-1, inmutables, D7 JWT/UUID)
+│   ├── safePlanJournal.ts        # Diario persistente chmod 0600 anti-replay con evicción por TTL
+│   ├── safeMode.ts               # Planificador y verificador HMAC-SHA256 in-memory + portable cross-process
 │   └── auditLog.ts               # Escritor NDJSON 0600 resistente a symlinks
 ├── client/
 │   ├── endpoints.ts              # Mapa central de endpoints oficiales + bloqueo de rutas retiradas
 │   ├── circuitBreaker.ts         # Máquina CLOSED -> OPEN -> HALF_OPEN por cuenta
 │   ├── rateLimiter.ts            # Rastreador X-RateLimit-* / RateLimit-* y backoff 429 acotado
-│   ├── hubAuth.ts                # Single-flight POST /v2/auth/token + caché JWT con refresco 60s antes
-│   ├── hubClient.ts              # Cliente REST Docker Hub v2 + paginación automática acotada
-│   └── ociClient.ts              # Cliente OCI Registry v2 (auth.docker.io + manifests/config/referrers)
+│   ├── hubAuth.ts                # Single-flight POST /v2/auth/token + caché JWT + extracción jti/token_uuid
+│   ├── hubClient.ts              # Cliente REST Docker Hub v2 + paginación automática acotada (results/logs)
+│   └── ociClient.ts              # Cliente OCI Registry v2 (401/429/CB + resolución config hijo multi-arch)
 ├── services/
-│   ├── accountService.ts         # whoami, accounts, search_public, rate_limits
-│   ├── repoService.ts            # CRUD repos, README, privacidad, delete-plan
-│   ├── tagService.ts             # Listado/detalle tags, inspección OCI, comparación, delete-plan
-│   ├── pruneService.ts           # Motor determinista de poda gobernada (keep_last, age, regex, N-1)
+│   ├── types.ts                  # Contratos compartidos ServiceContext / AccountBundle / Hub records
+│   ├── accountService.ts         # whoami, accounts, search_public (SEC-17), rate_limits
+│   ├── repoService.ts            # CRUD repos, README, privacidad, delete-plan, sanitización pública SEC-17
+│   ├── tagService.ts             # Listado/detalle tags, inspección OCI, comparación, delete-plan estricto
+│   ├── pruneService.ts           # Motor determinista de poda gobernada (keep_last, age, regex, N-1, D8)
 │   ├── immutableService.ts       # Consulta, verificación y actualización de immutable tags
-│   ├── webhookService.ts         # Listado, creación HTTPS/SSRF-safe, delete-plan e historial
-│   ├── tokenOrgService.ts        # PATs/OATs, grupos/miembros de org, permisos repo-grupo, audit logs
-│   ├── postureService.ts         # Motor de 16 reglas HUB-SEC-001..016 y verificación Ops-11X N-1/digest
-│   └── complianceService.ts      # Instantáneas de drift (SHA-256/Ed25519) y exportador SARIF 2.1.0 0600
+│   ├── webhookService.ts         # Listado paginado, creación HTTPS/SSRF-safe, delete-plan e historial
+│   ├── tokenOrgService.ts        # PATs/OATs (org), grupos/miembros de org, permisos repo-grupo, audit logs
+│   ├── postureRules.ts           # 16 reglas puras deterministas HUB-SEC-001..016
+│   ├── postureService.ts         # Orquestador SecOps con hidratación de repos y verificador Ops-11X N-1/digest
+│   ├── snapshotHelper.ts         # Canonización, firma/verificación SHA-256 + Ed25519 y comparación de drift
+│   ├── complianceService.ts      # Instantáneas de drift 0600 y exportador SARIF 2.1.0 + .sha256 portable
+│   └── safePlanExecutor.ts       # Ejecutor verificado HMAC in-memory y portable cross-process
 ├── mcp/
-│   ├── outputEnvelope.ts         # Envoltorio dual content + structuredContent redactado <= 16 KiB
-│   ├── server.ts                 # Ensamblaje McpServer (tools, resources, prompts)
+│   ├── outputEnvelope.ts         # Envoltorio dual redactado con tope exacto UTF-8 <= maxBytes
+│   ├── server.ts                 # Ensamblaje McpServer y buildAccountBundles compartido en HTTP
 │   ├── toolRegistry.ts           # Registro filtrado por perfil + Zod schemas + anotaciones MCP
-│   ├── resources.ts              # 4 recursos dockerhub://*
+│   ├── toolsRead.ts              # Definición de las 24 herramientas de lectura / análisis
+│   ├── toolsWrite.ts             # Definición de las 12 herramientas de mutación / Safe Mode
+│   ├── resources.ts              # 4 recursos dockerhub://* (endpoints-catalog cargado desde schemas/)
 │   └── prompts.ts                # 4 prompts sop_* sanitizados contra SEC-17
 ├── http/
-│   ├── auth.ts                   # Static Bearer >=32, RBAC YAML 0600, local ES256/RS256 JWT
-│   ├── middleware.ts             # Host/CIDR allowlist, 6 cabeceras OWASP OSHP, 415/413/429
-│   ├── metrics.ts                # Métricas Prometheus RED + cuotas rate-limit por cuenta
-│   └── streamableServer.ts       # Servidor Stateless Streamable HTTP (POST /mcp, /healthz, /metrics)
+│   ├── auth.ts                   # Static Bearer >=32, RBAC YAML 0600 (sin secretos), local ES256/RS256 JWT + nbf
+│   ├── middleware.ts             # Host/CIDR IPv4+IPv6 allowlist, 6 OWASP OSHP, evicción DualRateLimiter
+│   ├── metrics.ts                # Métricas Prometheus RED normalizadas y escapadas + cuotas por cuenta
+│   └── streamableServer.ts       # Stateless Streamable HTTP (sharedBundles, batch 400, error guard 500)
 └── cli/
-    ├── format.ts                 # Dual-UX humano compacto vs --json minificado / --quiet-ok
-    ├── doctor.ts                 # Diagnóstico local/live + update check SSRF-safe
-    └── commands/                 # Adaptadores finos (repo, tag, prune, audit, lifecycle)
+    ├── entry.ts                  # Detección symlink-safe (realpathSync) y keep-alive HTTP/non-TTY stdio
+    ├── format.ts                 # Dual-UX tabla/clave-valor humana vs --json / --quiet-ok <= 512 B
+    ├── doctor.ts                 # Diagnóstico local/live (Hub + OCI) + update check + purge npx cache
+    └── commands/                 # Adaptadores finos (lifecycle.ts, operations.ts incl. plan execute)
 ```
 
 ---

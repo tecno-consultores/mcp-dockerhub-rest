@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import type * as http from 'node:http';
-import * as net from 'node:net';
+import { matchesCidr } from '../security/ipRange.js';
 
 export const MAX_HTTP_BODY_BYTES = 256 * 1024;
+const MAX_BUCKETS = 2048;
 
 export const OWASP_OSHP_HEADERS: Readonly<Record<string, string>> = {
   'X-Content-Type-Options': 'nosniff',
@@ -40,46 +41,12 @@ export function isHostAllowed(
   return allowedHosts.some((entry) => entry.trim().toLowerCase() === normalized);
 }
 
-function normalizeRemoteIp(ip: string): string {
-  const cleaned = ip.trim().toLowerCase();
-  return cleaned.startsWith('::ffff:') ? cleaned.slice(7) : cleaned;
-}
-
-function ipv4ToU32(ip: string): number | undefined {
-  if (net.isIP(ip) !== 4) return undefined;
-  const parts = ip.split('.').map((p) => Number.parseInt(p, 10));
-  return ((parts[0]! << 24) | (parts[1]! << 16) | (parts[2]! << 8) | parts[3]!) >>> 0;
-}
-
-function computeIpv4Mask(prefixLen: number): number | undefined {
-  if (Number.isNaN(prefixLen) || prefixLen < 0 || prefixLen > 32) return undefined;
-  return prefixLen === 0 ? 0 : (0xffffffff << (32 - prefixLen)) >>> 0;
-}
-
-function matchesIpv4Cidr(ip: string, network: string, prefixLen: number): boolean {
-  const mask = computeIpv4Mask(prefixLen);
-  const ipNum = ipv4ToU32(ip);
-  const netNum = ipv4ToU32(network);
-  if (mask === undefined || ipNum === undefined || netNum === undefined) return false;
-  return (ipNum & mask) === (netNum & mask);
-}
-
-function matchesSingleCidr(remoteIp: string, cidr: string): boolean {
-  const [rawNet = '', rawPrefix] = cidr.trim().toLowerCase().split('/');
-  const normalizedIp = normalizeRemoteIp(remoteIp);
-  if (net.isIP(normalizedIp) === 4 && net.isIP(rawNet) === 4) {
-    const prefix = rawPrefix === undefined ? 32 : Number.parseInt(rawPrefix, 10);
-    return matchesIpv4Cidr(normalizedIp, rawNet, prefix);
-  }
-  return normalizedIp === rawNet;
-}
-
 export function isClientIpAllowed(
   remoteAddress: string | undefined,
   allowedCidrs: readonly string[]
 ): boolean {
   if (!remoteAddress) return false;
-  return allowedCidrs.some((cidr) => matchesSingleCidr(remoteAddress, cidr));
+  return allowedCidrs.some((cidr) => matchesCidr(remoteAddress, cidr));
 }
 
 export function isJsonContentType(contentType?: string): boolean {
@@ -123,8 +90,17 @@ export class DualRateLimiter {
     mutating: boolean
   ): { readonly allowed: boolean; readonly retryAfterSec: number } {
     const now = this.cfg.nowMs();
+    if (this.buckets.size >= MAX_BUCKETS) this.evictStaleBuckets(now);
     const bucketKey = `${mutating ? 'w' : 'r'}:${key}`;
     const limit = mutating ? this.cfg.mutateLimit : this.cfg.readLimit;
+    return this.consumeBucket(bucketKey, limit, now);
+  }
+
+  private consumeBucket(
+    bucketKey: string,
+    limit: number,
+    now: number
+  ): { readonly allowed: boolean; readonly retryAfterSec: number } {
     const recent = (this.buckets.get(bucketKey) ?? []).filter((ts) => now - ts < this.cfg.windowMs);
     if (recent.length >= limit) {
       const retryAfterSec = Math.max(1, Math.ceil((recent[0]! + this.cfg.windowMs - now) / 1000));
@@ -134,6 +110,14 @@ export class DualRateLimiter {
     recent.push(now);
     this.buckets.set(bucketKey, recent);
     return { allowed: true, retryAfterSec: 0 };
+  }
+
+  private evictStaleBuckets(now: number): void {
+    for (const [k, list] of this.buckets.entries()) {
+      const active = list.filter((ts) => now - ts < this.cfg.windowMs);
+      if (active.length === 0) this.buckets.delete(k);
+      else this.buckets.set(k, active);
+    }
   }
 }
 

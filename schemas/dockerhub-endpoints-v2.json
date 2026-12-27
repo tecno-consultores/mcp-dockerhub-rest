@@ -1,7 +1,8 @@
 {
   "schemaVersion": "1.0.0",
+  "version": "1.1.0",
   "package": "@sinfallas/mcp-dockerhub-rest",
-  "updated": "2026-12-24",
+  "updated": "2026-12-27",
   "surfaces": {
     "hubApiBase": "https://hub.docker.com",
     "ociAuthBase": "https://auth.docker.io",
@@ -16,37 +17,184 @@
   "operations": [
     { "domain": "auth", "method": "POST", "path": "/v2/auth/token", "surface": "hub" },
     { "domain": "oci-auth", "method": "GET", "path": "/token", "surface": "oci-auth" },
-    { "domain": "oci-manifest", "method": "HEAD", "path": "/v2/{ns}/{repo}/manifests/{ref}", "surface": "oci" },
-    { "domain": "oci-manifest", "method": "GET", "path": "/v2/{ns}/{repo}/manifests/{ref}", "surface": "oci" },
-    { "domain": "oci-config", "method": "GET", "path": "/v2/{ns}/{repo}/blobs/{configDigest}", "surface": "oci" },
-    { "domain": "oci-referrers", "method": "GET", "path": "/v2/{ns}/{repo}/referrers/{digest}", "surface": "oci" },
+    {
+      "domain": "oci-manifest",
+      "method": "HEAD",
+      "path": "/v2/{ns}/{repo}/manifests/{ref}",
+      "surface": "oci"
+    },
+    {
+      "domain": "oci-manifest",
+      "method": "GET",
+      "path": "/v2/{ns}/{repo}/manifests/{ref}",
+      "surface": "oci"
+    },
+    {
+      "domain": "oci-config",
+      "method": "GET",
+      "path": "/v2/{ns}/{repo}/blobs/{configDigest}",
+      "surface": "oci"
+    },
+    {
+      "domain": "oci-referrers",
+      "method": "GET",
+      "path": "/v2/{ns}/{repo}/referrers/{digest}",
+      "surface": "oci"
+    },
     { "domain": "search", "method": "GET", "path": "/v2/search/repositories/", "surface": "hub" },
-    { "domain": "repositories", "method": "GET", "path": "/v2/namespaces/{ns}/repositories", "surface": "hub" },
-    { "domain": "repositories", "method": "POST", "path": "/v2/namespaces/{ns}/repositories", "surface": "hub" },
-    { "domain": "repositories", "method": "GET", "path": "/v2/namespaces/{ns}/repositories/{repo}", "surface": "hub" },
-    { "domain": "repositories", "method": "PATCH", "path": "/v2/namespaces/{ns}/repositories/{repo}", "surface": "hub" },
-    { "domain": "repositories", "method": "POST", "path": "/v2/namespaces/{ns}/repositories/{repo}/privacy", "surface": "hub" },
-    { "domain": "repositories", "method": "DELETE", "path": "/v2/namespaces/{ns}/repositories/{repo}", "surface": "hub" },
-    { "domain": "tags", "method": "GET", "path": "/v2/namespaces/{ns}/repositories/{repo}/tags", "surface": "hub" },
-    { "domain": "tags", "method": "HEAD", "path": "/v2/namespaces/{ns}/repositories/{repo}/tags", "surface": "hub" },
-    { "domain": "tags", "method": "GET", "path": "/v2/namespaces/{ns}/repositories/{repo}/tags/{tag}", "surface": "hub" },
-    { "domain": "tags", "method": "HEAD", "path": "/v2/namespaces/{ns}/repositories/{repo}/tags/{tag}", "surface": "hub" },
-    { "domain": "tags", "method": "DELETE", "path": "/v2/namespaces/{ns}/repositories/{repo}/tags/{tag}", "surface": "hub" },
-    { "domain": "immutable-tags", "method": "PATCH", "path": "/v2/namespaces/{ns}/repositories/{repo}/immutabletags", "surface": "hub" },
-    { "domain": "immutable-tags", "method": "POST", "path": "/v2/namespaces/{ns}/repositories/{repo}/immutabletags/verify", "surface": "hub" },
-    { "domain": "webhooks", "method": "GET", "path": "/v2/repositories/{ns}/{repo}/webhooks", "surface": "hub" },
-    { "domain": "webhooks", "method": "POST", "path": "/v2/repositories/{ns}/{repo}/webhooks", "surface": "hub" },
-    { "domain": "webhooks", "method": "DELETE", "path": "/v2/repositories/{ns}/{repo}/webhooks/{slug}", "surface": "hub" },
-    { "domain": "webhooks", "method": "GET", "path": "/v2/repositories/{ns}/{repo}/webhooks/{slug}/history", "surface": "hub" },
+    {
+      "domain": "repositories",
+      "method": "GET",
+      "path": "/v2/namespaces/{ns}/repositories",
+      "surface": "hub"
+    },
+    {
+      "domain": "repositories",
+      "method": "POST",
+      "path": "/v2/namespaces/{ns}/repositories",
+      "surface": "hub"
+    },
+    {
+      "domain": "repositories",
+      "method": "GET",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}",
+      "surface": "hub"
+    },
+    {
+      "domain": "repositories",
+      "method": "PATCH",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}",
+      "surface": "hub"
+    },
+    {
+      "domain": "repositories",
+      "method": "POST",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}/privacy",
+      "surface": "hub"
+    },
+    {
+      "domain": "repositories",
+      "method": "DELETE",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}",
+      "surface": "hub"
+    },
+    {
+      "domain": "tags",
+      "method": "GET",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}/tags",
+      "surface": "hub"
+    },
+    {
+      "domain": "tags",
+      "method": "HEAD",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}/tags",
+      "surface": "hub"
+    },
+    {
+      "domain": "tags",
+      "method": "GET",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}/tags/{tag}",
+      "surface": "hub"
+    },
+    {
+      "domain": "tags",
+      "method": "HEAD",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}/tags/{tag}",
+      "surface": "hub"
+    },
+    {
+      "domain": "tags",
+      "method": "DELETE",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}/tags/{tag}",
+      "surface": "hub"
+    },
+    {
+      "domain": "immutable-tags",
+      "method": "PATCH",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}/immutabletags",
+      "surface": "hub"
+    },
+    {
+      "domain": "immutable-tags",
+      "method": "POST",
+      "path": "/v2/namespaces/{ns}/repositories/{repo}/immutabletags/verify",
+      "surface": "hub"
+    },
+    {
+      "domain": "webhooks",
+      "method": "GET",
+      "path": "/v2/repositories/{ns}/{repo}/webhooks",
+      "surface": "hub"
+    },
+    {
+      "domain": "webhooks",
+      "method": "POST",
+      "path": "/v2/repositories/{ns}/{repo}/webhooks",
+      "surface": "hub"
+    },
+    {
+      "domain": "webhooks",
+      "method": "DELETE",
+      "path": "/v2/repositories/{ns}/{repo}/webhooks/{slug}",
+      "surface": "hub"
+    },
+    {
+      "domain": "webhooks",
+      "method": "GET",
+      "path": "/v2/repositories/{ns}/{repo}/webhooks/{slug}/history",
+      "surface": "hub"
+    },
     { "domain": "access-tokens", "method": "GET", "path": "/v2/access-tokens", "surface": "hub" },
     { "domain": "access-tokens", "method": "POST", "path": "/v2/access-tokens", "surface": "hub" },
-    { "domain": "access-tokens", "method": "DELETE", "path": "/v2/access-tokens/{uuid}", "surface": "hub" },
-    { "domain": "org-tokens", "method": "GET", "path": "/v2/orgs/{org}/access-tokens", "surface": "hub" },
+    {
+      "domain": "access-tokens",
+      "method": "DELETE",
+      "path": "/v2/access-tokens/{uuid}",
+      "surface": "hub"
+    },
+    {
+      "domain": "org-tokens",
+      "method": "GET",
+      "path": "/v2/orgs/{org}/access-tokens",
+      "surface": "hub"
+    },
+    {
+      "domain": "org-tokens",
+      "method": "POST",
+      "path": "/v2/orgs/{org}/access-tokens",
+      "surface": "hub"
+    },
+    {
+      "domain": "org-tokens",
+      "method": "DELETE",
+      "path": "/v2/orgs/{org}/access-tokens/{uuid}",
+      "surface": "hub"
+    },
     { "domain": "org-groups", "method": "GET", "path": "/v2/orgs/{org}/groups", "surface": "hub" },
-    { "domain": "org-members", "method": "GET", "path": "/v2/orgs/{org}/members", "surface": "hub" },
-    { "domain": "repo-groups", "method": "POST", "path": "/v2/repositories/{ns}/{repo}/groups", "surface": "hub" },
-    { "domain": "repo-groups", "method": "PATCH", "path": "/v2/repositories/{ns}/{repo}/groups/{groupId}", "surface": "hub" },
-    { "domain": "repo-groups", "method": "DELETE", "path": "/v2/repositories/{ns}/{repo}/groups/{groupId}", "surface": "hub" },
+    {
+      "domain": "org-members",
+      "method": "GET",
+      "path": "/v2/orgs/{org}/members",
+      "surface": "hub"
+    },
+    {
+      "domain": "repo-groups",
+      "method": "POST",
+      "path": "/v2/repositories/{ns}/{repo}/groups",
+      "surface": "hub"
+    },
+    {
+      "domain": "repo-groups",
+      "method": "PATCH",
+      "path": "/v2/repositories/{ns}/{repo}/groups/{groupId}",
+      "surface": "hub"
+    },
+    {
+      "domain": "repo-groups",
+      "method": "DELETE",
+      "path": "/v2/repositories/{ns}/{repo}/groups/{groupId}",
+      "surface": "hub"
+    },
     { "domain": "audit-logs", "method": "GET", "path": "/v2/auditlogs/{account}", "surface": "hub" }
   ]
 }

@@ -9,6 +9,7 @@ import { assertAllowedOutboundUrl, assertPublicHostname } from '../security/ssrf
 import {
   validateNamespace,
   validateRepository,
+  validateWebhookSlug,
   validateWebhookUrl,
 } from '../security/validators.js';
 import { definedFields } from '../utils/compact.js';
@@ -40,20 +41,35 @@ function sanitizeWebhook(item: HubWebhookRecord) {
   };
 }
 
+function resolveWebhookListOpts(
+  options?: string | { readonly account?: string; readonly limit?: number }
+): { readonly account?: string; readonly limit: number } {
+  if (!options) return { limit: 50 };
+  if (typeof options === 'string') return { account: options, limit: 50 };
+  return { ...definedFields({ account: options.account }), limit: options.limit ?? 50 };
+}
+
 export async function listWebhooks(
   ctx: ServiceContext,
   namespace: string,
   repository: string,
-  accountId?: string
+  options?: string | { readonly account?: string; readonly limit?: number }
 ) {
   const ns = validateNamespace(namespace);
   const repo = validateRepository(repository);
-  const { hub } = ctx.getBundle(accountId);
-  const res = await hub.get<{ readonly results?: readonly HubWebhookRecord[] }>(
-    HubEndpoints.webhooks(ns, repo),
-    { authRequired: true }
-  );
-  return { repository: `${ns}/${repo}`, items: (res.results ?? []).map(sanitizeWebhook) };
+  const { account, limit } = resolveWebhookListOpts(options);
+  const { hub } = ctx.getBundle(account);
+  const page = await hub.paginate<HubWebhookRecord>(HubEndpoints.webhooks(ns, repo), {
+    limit,
+    authRequired: true,
+  });
+  return {
+    repository: `${ns}/${repo}`,
+    items: page.items.map(sanitizeWebhook),
+    total_count: page.totalCount,
+    truncated: page.truncated,
+    ...definedFields({ next_page: page.nextPage }),
+  };
 }
 
 export async function getWebhookHistory(
@@ -63,24 +79,30 @@ export async function getWebhookHistory(
     readonly namespace: string;
     readonly repository: string;
     readonly slug: string;
+    readonly limit?: number;
   }
 ) {
   const ns = validateNamespace(input.namespace);
   const repo = validateRepository(input.repository);
+  const slug = validateWebhookSlug(input.slug);
   const { hub } = ctx.getBundle(input.account);
-  const res = await hub.get<{ readonly results?: readonly Record<string, unknown>[] }>(
-    HubEndpoints.webhookHistory(ns, repo, input.slug.trim()),
-    { authRequired: true }
+  const page = await hub.paginate<Record<string, unknown>>(
+    HubEndpoints.webhookHistory(ns, repo, slug),
+    { limit: input.limit ?? 50, authRequired: true }
   );
-  return { repository: `${ns}/${repo}`, slug: input.slug.trim(), items: res.results ?? [] };
+  return {
+    repository: `${ns}/${repo}`,
+    slug,
+    items: page.items,
+    total_count: page.totalCount,
+    truncated: page.truncated,
+    ...definedFields({ next_page: page.nextPage }),
+  };
 }
 
 export async function createWebhook(ctx: ServiceContext, input: CreateWebhookInput) {
   const ns = validateNamespace(input.namespace);
   const repo = validateRepository(input.repository);
-  const parsedUrl = validateWebhookUrl(input.hookUrl);
-  assertAllowedOutboundUrl(parsedUrl.toString(), 'webhook');
-  await assertPublicHostname(parsedUrl.hostname, ctx.dnsResolver);
   const { account, hub } = ctx.getBundle(input.account);
   assertWriteEnabled({
     runtime: ctx.runtime,
@@ -89,6 +111,9 @@ export async function createWebhook(ctx: ServiceContext, input: CreateWebhookInp
     requiredProfile: 'release-ops',
     ...definedFields({ principalHasMutate: ctx.principalHasMutate }),
   });
+  const parsedUrl = validateWebhookUrl(input.hookUrl);
+  assertAllowedOutboundUrl(parsedUrl.toString(), 'webhook');
+  await assertPublicHostname(parsedUrl.hostname, ctx.dnsResolver);
   const created = await hub.post<HubWebhookRecord>(
     HubEndpoints.webhooks(ns, repo),
     {
@@ -97,7 +122,15 @@ export async function createWebhook(ctx: ServiceContext, input: CreateWebhookInp
     },
     { authRequired: true }
   );
-  return sanitizeWebhook(created);
+  const safe = sanitizeWebhook(created);
+  ctx.auditLogger.record({
+    event: 'webhook.create',
+    account: account.id,
+    action: 'create_webhook',
+    outcome: 'EXECUTED',
+    details: { repository: `${ns}/${repo}`, slug: safe.slug, name: safe.name },
+  });
+  return safe;
 }
 
 export function planDeleteWebhook(
@@ -106,7 +139,7 @@ export function planDeleteWebhook(
 ): SignedSafePlan {
   const ns = validateNamespace(input.namespace);
   const repo = validateRepository(input.repository);
-  const slug = input.slug.trim();
+  const slug = validateWebhookSlug(input.slug);
   const { account } = ctx.getBundle(input.account);
   return ctx.planner.createPlan({
     account: account.id,

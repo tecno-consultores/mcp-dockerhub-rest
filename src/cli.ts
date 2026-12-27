@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Tecno Consultores
 
-import { fileURLToPath } from 'node:url';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { HubClientDeps } from './client/hubClient.js';
 import type { OciClientDeps } from './client/ociClient.js';
 import { parseCommaList } from './config/env.js';
-import { loadRuntimeConfig } from './config/inventory.js';
+import { loadRuntimeConfig, type RuntimeConfig } from './config/inventory.js';
 import {
   runCompletion,
   runInitInventory,
@@ -18,11 +17,13 @@ import {
 import {
   runAuditCommand,
   runExportComplianceCommand,
+  runPlanCommand,
   runPruneCommand,
   runRepoCommand,
   runTagCommand,
 } from './cli/commands/operations.js';
 import { runDoctorCommand, runUpgradeCommand, type UpdateCheckDeps } from './cli/doctor.js';
+import { isDirectCliInvocation, shouldKeepProcessAlive } from './cli/entry.js';
 import {
   formatCliOutput,
   getBoolFlag,
@@ -35,13 +36,15 @@ import { HardenedStreamableHttpServer, type StartedHttpServer } from './http/str
 import { createDockerHubMcpServer, createServiceContext } from './mcp/server.js';
 import { DockerHubError, securityError, validationError } from './security/errors.js';
 import { redactErrorMessage } from './security/redactor.js';
-import type { HybridSafeModePlanner } from './security/safeMode.js';
+import { HybridSafeModePlanner } from './security/safeMode.js';
+import { resolveDefaultJournalPath } from './security/safePlanJournal.js';
 import { definedFields } from './utils/compact.js';
 import { PACKAGE_NAME, PACKAGE_VERSION } from './version.js';
 
 const FORBIDDEN_SECRET_FLAGS = ['--token', '--pat', '--oat', '--password', '--secret'];
 const VERSION_FLAGS = new Set(['-v', '--version']);
 const HELP_FLAGS = new Set(['-h', '--help']);
+const VALID_TRANSPORTS = new Set(['stdio', 'http']);
 
 export interface CliIo {
   readonly stdout: (text: string) => void;
@@ -58,6 +61,7 @@ export interface CliRuntimeDeps {
   readonly nowMs?: () => number;
   readonly onHttpStarted?: (started: StartedHttpServer) => void;
   readonly stdioTransportFactory?: () => Transport;
+  readonly registerSignals?: boolean;
 }
 
 function isForbiddenSecretFlag(arg: string): boolean {
@@ -90,6 +94,7 @@ export function formatCliHelp(): string {
     '  repo <ls|get|create|update|privacy|delete-plan>',
     '  tag <ls|get|inspect|compare|delete-plan|immutable>',
     '  prune <ns/repo> [--keep-last N]      Policy-driven Safe Mode tag pruning',
+    '  plan execute <plan-file>             Execute portable HMAC-signed Safe Mode plan',
     '  audit <namespace> [--sarif <path>]   Run HUB-SEC-001..016 & Ops-11X verification',
     '  export-compliance <ns> --out <file>  Export 0600 SARIF 2.1.0 + .sha256',
     '  upgrade [--dry-run] [--offline]      SSRF-safe update check & cache helper',
@@ -97,7 +102,7 @@ export function formatCliHelp(): string {
     '',
     'Options:',
     '  --json         Compact redacted JSON output',
-    '  --quiet-ok     Ultra-compact <=512 B confirmation on success',
+    '  --quiet-ok     Ultra-compact <=512 B confirmation on success/status',
     '  -h, --help     Show help and exit 0',
     '  -v, --version  Print package version and exit 0',
   ].join('\n');
@@ -125,14 +130,28 @@ function handleCliError(err: unknown, io: CliIo): number {
   return exitCode;
 }
 
+function buildCliPlanner(runtime: RuntimeConfig, deps: CliRuntimeDeps): HybridSafeModePlanner {
+  if (deps.planner) return deps.planner;
+  const journalFile =
+    runtime.planJournalFile ??
+    (runtime.planSigningSecret ? resolveDefaultJournalPath(runtime.dataDir) : undefined);
+  return new HybridSafeModePlanner({
+    ...definedFields({
+      signingSecret: runtime.planSigningSecret,
+      journalFile,
+      nowMs: deps.nowMs,
+    }),
+  });
+}
+
 function buildCtx(deps: CliRuntimeDeps) {
   const runtime = loadRuntimeConfig(resolveEnv(deps));
   return createServiceContext({
     runtime,
+    planner: buildCliPlanner(runtime, deps),
     ...definedFields({
       hubDeps: deps.hubDeps,
       ociDeps: deps.ociDeps,
-      planner: deps.planner,
       nowMs: deps.nowMs,
     }),
   });
@@ -141,8 +160,12 @@ function buildCtx(deps: CliRuntimeDeps) {
 function resolveHttpPort(parsed: ParsedCliArgs, env: NodeJS.ProcessEnv): number {
   const flagPort = getNumberFlag(parsed.flags, 'port');
   if (flagPort !== undefined) return flagPort;
-  const envPort = Number.parseInt(env['MCP_HTTP_PORT'] ?? '3000', 10);
-  return Number.isNaN(envPort) ? 3000 : envPort;
+  const rawEnv = env['MCP_HTTP_PORT']?.trim();
+  if (!rawEnv) return 3000;
+  if (!/^\d+$/.test(rawEnv)) {
+    throw validationError(`Invalid MCP_HTTP_PORT "${rawEnv}". Expected integer port.`);
+  }
+  return Number.parseInt(rawEnv, 10);
 }
 
 function buildHttpAuthConfig(env: NodeJS.ProcessEnv) {
@@ -178,21 +201,46 @@ function buildHttpOptions(parsed: ParsedCliArgs, env: NodeJS.ProcessEnv, deps: C
   };
 }
 
+function attachGracefulShutdown(closeFn: () => Promise<void>, enabled: boolean): void {
+  if (!enabled) return;
+  const shutdown = () => {
+    void closeFn().finally(() => process.exit(0));
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
+
 async function startStdioServer(deps: CliRuntimeDeps): Promise<void> {
   const runtime = loadRuntimeConfig(resolveEnv(deps));
   const created = createDockerHubMcpServer({
     runtime,
-    ...definedFields({ hubDeps: deps.hubDeps, ociDeps: deps.ociDeps, planner: deps.planner }),
+    planner: buildCliPlanner(runtime, deps),
+    ...definedFields({ hubDeps: deps.hubDeps, ociDeps: deps.ociDeps }),
   });
   const transport = deps.stdioTransportFactory
     ? deps.stdioTransportFactory()
     : new StdioServerTransport();
   await created.server.connect(transport);
+  attachGracefulShutdown(async () => {
+    await created.server.close();
+  }, deps.registerSignals === true);
 }
 
-function shouldPrintServeHelp(parsed: ParsedCliArgs, io: CliIo): boolean {
+function resolveServeTransport(parsed: ParsedCliArgs): 'stdio' | 'http' | undefined {
   const mode = getStringFlag(parsed.flags, 'transport');
-  return io.isTTY && !getBoolFlag(parsed.flags, 'stdio') && mode !== 'http';
+  if (!mode) return undefined;
+  if (!VALID_TRANSPORTS.has(mode)) {
+    throw validationError(`Unsupported --transport "${mode}". Expected stdio or http.`);
+  }
+  return mode as 'stdio' | 'http';
+}
+
+function shouldPrintServeHelp(
+  transport: 'stdio' | 'http' | undefined,
+  parsed: ParsedCliArgs,
+  io: CliIo
+): boolean {
+  return io.isTTY && !getBoolFlag(parsed.flags, 'stdio') && transport !== 'http';
 }
 
 async function handleServeCommand(
@@ -200,14 +248,16 @@ async function handleServeCommand(
   io: CliIo,
   deps: CliRuntimeDeps
 ): Promise<void> {
-  if (shouldPrintServeHelp(parsed, io)) {
+  const transport = resolveServeTransport(parsed);
+  if (shouldPrintServeHelp(transport, parsed, io)) {
     io.stdout(`${formatCliHelp()}\n`);
     return;
   }
-  if (getStringFlag(parsed.flags, 'transport') === 'http') {
+  if (transport === 'http') {
     const srv = new HardenedStreamableHttpServer(buildHttpOptions(parsed, resolveEnv(deps), deps));
     const started = await srv.start();
     deps.onHttpStarted?.(started);
+    attachGracefulShutdown(() => started.close(), deps.registerSignals === true);
     io.stderr(`Streamable HTTP MCP listening at ${started.url}/mcp\n`);
     return;
   }
@@ -257,10 +307,8 @@ async function runDoctorOrUpgrade(
   io: CliIo,
   deps: CliRuntimeDeps
 ): Promise<number> {
-  const outOpts = {
-    json: getBoolFlag(parsed.flags, 'json'),
-    quietOk: getBoolFlag(parsed.flags, 'quiet-ok'),
-  };
+  const json = getBoolFlag(parsed.flags, 'json');
+  const quietOk = getBoolFlag(parsed.flags, 'quiet-ok');
   const env = resolveEnv(deps);
   if (cmd === 'doctor') {
     const res = await runDoctorCommand(
@@ -268,7 +316,9 @@ async function runDoctorOrUpgrade(
       env,
       deps.updateDeps
     );
-    io.stdout(formatCliOutput(res, outOpts));
+    io.stdout(
+      formatCliOutput(res, { json, quietOk, ok: res.ok, summary: { version: res.version } })
+    );
     return res.ok ? 0 : 5;
   }
   const res = await runUpgradeCommand(
@@ -276,11 +326,13 @@ async function runDoctorOrUpgrade(
       dryRun: getBoolFlag(parsed.flags, 'dry-run'),
       offline: getBoolFlag(parsed.flags, 'offline'),
       cacheOnly: getBoolFlag(parsed.flags, 'cache-only'),
+      syncSkill: getBoolFlag(parsed.flags, 'sync-skill'),
+      ...definedFields({ target: getStringFlag(parsed.flags, 'target') }),
     },
     env,
     deps.updateDeps
   );
-  io.stdout(formatCliOutput(res, outOpts));
+  io.stdout(formatCliOutput(res, { json, quietOk, ok: res.ok }));
   return 0;
 }
 
@@ -315,12 +367,33 @@ const DOMAIN_HANDLERS: Readonly<Record<string, DomainHandler>> = {
     exitCode: 0,
   }),
   prune: (rest, parsed, deps) => runPruneCommand(rest, parsed.flags, buildCtx(deps)),
+  plan: (rest, parsed, deps) => runPlanCommand(rest, parsed.flags, buildCtx(deps)),
   audit: (rest, parsed, deps) => runAuditCommand(rest, parsed.flags, buildCtx(deps)),
   'export-compliance': async (rest, parsed, deps) => ({
     data: await runExportComplianceCommand(rest, parsed.flags, buildCtx(deps)),
     exitCode: 0,
   }),
 };
+
+const COMPACT_SUMMARY_KEYS = [
+  'plan_id',
+  'sarif_path',
+  'repository',
+  'namespace',
+  'gate_passed',
+] as const;
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function extractCompactSummary(data: unknown): Record<string, unknown> | undefined {
+  if (!isPlainRecord(data)) return undefined;
+  const entries: Array<[string, unknown]> = COMPACT_SUMMARY_KEYS.filter(
+    (key) => data[key] !== undefined
+  ).map((key) => [key, data[key]]);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
 
 async function handleDomainCommand(
   cmd: string,
@@ -331,10 +404,13 @@ async function handleDomainCommand(
   const handler = DOMAIN_HANDLERS[cmd];
   if (!handler) throw validationError(`Unknown subcommand "${cmd}". Run --help for usage.`);
   const res = await handler(parsed.positionals.slice(1), parsed, deps);
+  const summary = extractCompactSummary(res.data);
   io.stdout(
     formatCliOutput(res.data, {
       json: getBoolFlag(parsed.flags, 'json'),
       quietOk: getBoolFlag(parsed.flags, 'quiet-ok'),
+      ok: res.exitCode === 0,
+      ...definedFields({ summary }),
     })
   );
   return res.exitCode;
@@ -368,6 +444,7 @@ export async function runCliAsync(
   }
 }
 
+/** @deprecated Use runCliAsync for full subcommand support. */
 export function runCli(args: readonly string[], io: CliIo): number {
   try {
     assertNoSecretFlags(args);
@@ -380,20 +457,20 @@ export function runCli(args: readonly string[], io: CliIo): number {
   }
 }
 
-const isDirectEntry =
-  process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1];
-
 /* v8 ignore start */
-if (isDirectEntry) {
-  void runCliAsync(process.argv.slice(2), {
-    stdout: (text) => process.stdout.write(text),
-    stderr: (text) => process.stderr.write(text),
-    isTTY: Boolean(process.stdin.isTTY),
-  }).then((code) => {
-    const isServe =
-      process.argv.includes('serve') &&
-      (process.argv.includes('--stdio') || process.argv.includes('http'));
-    if (code !== 0 || !isServe) {
+if (isDirectCliInvocation(import.meta.url, process.argv[1])) {
+  const cliArgs = process.argv.slice(2);
+  const isTTY = Boolean(process.stdin.isTTY);
+  void runCliAsync(
+    cliArgs,
+    {
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+      isTTY,
+    },
+    { registerSignals: true }
+  ).then((code) => {
+    if (!shouldKeepProcessAlive(cliArgs, isTTY, code)) {
       process.exit(code);
     }
   });

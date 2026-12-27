@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+// eslint-disable-next-line sonarjs/deprecation -- testing SemVer-compat deprecated synchronous wrapper
 import { runCli } from '../../src/cli.js';
 import { CircuitBreaker } from '../../src/client/circuitBreaker.js';
 import {
@@ -386,6 +387,7 @@ describe('Wave 1 Hub/OCI Dual Client, Resilience, Retired Block & CLI Guard (REQ
       authBaseUrl: baseUrl,
       registryBaseUrl: baseUrl,
       allowLocalOrigin: baseUrl,
+      sleepFn: async () => undefined,
     });
 
     // Concurrent token requests coalesce single-flight
@@ -535,6 +537,7 @@ describe('Wave 1 Hub/OCI Dual Client, Resilience, Retired Block & CLI Guard (REQ
     const capture = (args: string[], isTTY: boolean) => {
       let stdout = '';
       let stderr = '';
+      // eslint-disable-next-line sonarjs/deprecation -- testing SemVer-compat deprecated wrapper
       const code = runCli(args, {
         stdout: (t) => {
           stdout += t;
@@ -561,6 +564,7 @@ describe('Wave 1 Hub/OCI Dual Client, Resilience, Retired Block & CLI Guard (REQ
 
     // Unexpected non-DockerHubError mapped to exit code 1
     let errText = '';
+    // eslint-disable-next-line sonarjs/deprecation -- testing SemVer-compat deprecated wrapper
     const errCode = runCli(['--version'], {
       stdout: () => {
         throw new Error('broken stdout');

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Tecno Consultores
 
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadRuntimeConfig } from '../../src/config/inventory.js';
 import { buildErrorToolResult, buildSuccessToolResult } from '../../src/mcp/outputEnvelope.js';
@@ -19,19 +22,23 @@ import {
   matchesWildcardPattern,
 } from '../../src/security/guardrails.js';
 import { canonicalJson, HybridSafeModePlanner } from '../../src/security/safeMode.js';
+import { resolveDefaultJournalPath, SafePlanJournal } from '../../src/security/safePlanJournal.js';
 import { planPruneTags } from '../../src/services/pruneService.js';
 import { FakeDockerHubServer } from '../helpers/fakeDockerHubServer.js';
 
 describe('Wave 2 Guardrails D1-D8, HMAC Safe Mode & Governed Pruning (REQ-015..REQ-018)', () => {
   const fake = new FakeDockerHubServer();
   let baseUrl = '';
+  let tmpDir = '';
 
   beforeAll(async () => {
     baseUrl = await fake.start();
+    tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'mcp-dh-guard-'));
   });
 
   afterAll(async () => {
     await fake.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   it('REQ-015 & REQ-016 enforce D1-D8 guardrails including non-overridable D7 self-token lock', () => {
@@ -93,8 +100,13 @@ describe('Wave 2 Guardrails D1-D8, HMAC Safe Mode & Governed Pruning (REQ-015..R
     expect(() => assertD1ProtectedRepo('acme/prod-api', rwRuntime, rwAcct)).toThrowError(/D1:/);
     expect(() => assertD1ProtectedRepo('acme/prod-api', rwRuntime, rwAcct, true)).not.toThrow();
 
-    // D2 & D3 tag protections
+    // D2 & D3 tag protections + release-priority N-1 ordering (dev tag must NOT displace 1.1.0)
     const tags = [
+      {
+        name: 'dev-newest',
+        digest: `sha256:${'d'.repeat(64)}`,
+        last_updated: '2026-12-23T00:00:00Z',
+      },
       { name: 'latest', digest: `sha256:${'a'.repeat(64)}`, last_updated: '2026-12-22T00:00:00Z' },
       { name: '1.2.0', digest: `sha256:${'a'.repeat(64)}`, last_updated: '2026-12-22T00:00:00Z' },
       { name: '1.1.0', digest: `sha256:${'b'.repeat(64)}`, last_updated: '2026-12-10T00:00:00Z' },
@@ -107,29 +119,54 @@ describe('Wave 2 Guardrails D1-D8, HMAC Safe Mode & Governed Pruning (REQ-015..R
     expect(matchesImmutableTag('1.2.0', { enabled: false, rules: ['.*'] })).toBe(false);
     expect(matchesImmutableTag('1.2.0', { enabled: true, rules: ['^1\\.'] })).toBe(true);
     expect(
-      getTagProtectionReason(tags[1]!, { immutable: { enabled: true, rules: ['^1\\.'] } })
+      getTagProtectionReason(tags[2]!, { immutable: { enabled: true, rules: ['^1\\.'] } })
     ).toBe('D3_IMMUTABLE_TAG');
-    expect(getTagProtectionReason(tags[0]!, {})).toBe('D2_PROTECTED_LATEST');
-    expect(getTagProtectionReason(tags[1]!, {})).toBe('D2_PROTECTED_SEMVER');
+    expect(getTagProtectionReason(tags[1]!, {})).toBe('D2_PROTECTED_LATEST');
+    expect(getTagProtectionReason(tags[2]!, {})).toBe('D2_PROTECTED_SEMVER');
     expect(
-      getTagProtectionReason(tags[2]!, { nMinus1Digest: nMinus1!, allowDeleteSemver: true })
+      getTagProtectionReason(tags[3]!, { nMinus1Digest: nMinus1!, allowDeleteSemver: true })
     ).toBe('D2_PROTECTED_N_MINUS_1');
-    expect(getTagProtectionReason(tags[3]!, { nMinus1Digest: nMinus1! })).toBeUndefined();
+    expect(getTagProtectionReason(tags[4]!, { nMinus1Digest: nMinus1! })).toBeUndefined();
 
-    // D5 / D6 opt-in latches
+    // D5 / D6 opt-in latches + principalHasMutate propagation
     expect(() => assertD5RepoDeleteAllowed(rwRuntime, rwAcct, 'full')).toThrowError(/D5:/);
     expect(() => assertD6TokenMutationsAllowed(rwRuntime, rwAcct, 'admin-ops')).toThrowError(/D6:/);
     expect(() => assertD6OrgMutationsAllowed(rwRuntime, rwAcct, 'admin-ops')).toThrowError(/D6:/);
+    const fullOptInRuntime = loadRuntimeConfig({
+      DOCKERHUB_USERNAME: 'acme',
+      DOCKERHUB_TOKEN: 'fake_pat_valid_0001',
+      DOCKERHUB_ALLOW_WRITES: 'true',
+      DOCKERHUB_ALLOW_REPO_DELETE: 'true',
+      DOCKERHUB_ALLOW_TOKEN_MUTATIONS: 'true',
+      DOCKERHUB_ALLOW_ORG_MUTATIONS: 'true',
+    });
+    const fullAcct = fullOptInRuntime.accounts.get('default')!;
+    expect(() => assertD5RepoDeleteAllowed(fullOptInRuntime, fullAcct, 'full', false)).toThrowError(
+      /dockerhub:mutate/
+    );
+    expect(() =>
+      assertD6TokenMutationsAllowed(fullOptInRuntime, fullAcct, 'admin-ops', false)
+    ).toThrowError(/dockerhub:mutate/);
+    expect(() =>
+      assertD6OrgMutationsAllowed(fullOptInRuntime, fullAcct, 'admin-ops', false)
+    ).toThrowError(/dockerhub:mutate/);
 
-    // D7 non-overridable active session token protection
+    // D7 non-overridable active session token protection (by tokenUuid, JWT jti, or isCurrentSession — NOT hardcoded label)
     expect(() => assertD7NotSelfToken(rwAcct, '11111111-1111-4111-8111-111111111111')).toThrowError(
       /D7/
     );
     expect(() =>
-      assertD7NotSelfToken(rwAcct, '99999999-9999-4999-8999-999999999999', 'active-session-pat')
+      assertD7NotSelfToken(rwAcct, '99999999-9999-4999-8999-999999999999', {
+        activeTokenUuid: '99999999-9999-4999-8999-999999999999',
+      })
     ).toThrowError(/D7/);
     expect(() =>
-      assertD7NotSelfToken(rwAcct, '22222222-2222-4222-8222-222222222222', 'stale-admin-pat')
+      assertD7NotSelfToken(rwAcct, '99999999-9999-4999-8999-999999999999', {
+        isCurrentSession: true,
+      })
+    ).toThrowError(/D7/);
+    expect(() =>
+      assertD7NotSelfToken(rwAcct, '22222222-2222-4222-8222-222222222222', {})
     ).not.toThrow();
 
     // D8 shared digest detection
@@ -190,7 +227,7 @@ describe('Wave 2 Guardrails D1-D8, HMAC Safe Mode & Governed Pruning (REQ-015..R
       /anti-replay/
     );
 
-    // Expired plan rejected
+    // Expired plan rejected & evicted
     const expiring = planner.createPlan({
       account: 'default',
       action: 'delete_webhook',
@@ -202,6 +239,77 @@ describe('Wave 2 Guardrails D1-D8, HMAC Safe Mode & Governed Pruning (REQ-015..R
     expect(() =>
       planner.verifyAndConsume(expiring.plan_id, expiring.signature, 'default')
     ).toThrowError(/expired/);
+
+    // Portable cross-process plan verification + 0600 SafePlanJournal anti-replay + TTL pruning
+    const sharedSecret = 'dummy-portable-secret-0123456789abcdef0123';
+    const journalFile = path.join(tmpDir, 'plan-journal.json');
+    expect(resolveDefaultJournalPath(tmpDir)).toBe(path.join(tmpDir, 'safe-plan-journal.json'));
+    expect(resolveDefaultJournalPath()).toContain('safe-plan-journal.json');
+
+    const producer = new HybridSafeModePlanner({
+      signingSecret: sharedSecret,
+      journalFile,
+      nowMs: () => now,
+    });
+    const portablePlan = producer.createPlan({
+      account: 'default',
+      action: 'delete_tag',
+      repository: 'acme/webapp',
+      targets: [{ id: 'dev-portable' }],
+      ttlSeconds: 120,
+    });
+
+    // Consumer without explicit signing secret rejects portable plans fail-closed
+    const ephemeralConsumer = new HybridSafeModePlanner({ nowMs: () => now });
+    expect(() => ephemeralConsumer.verifyAndConsumePortable(portablePlan, 'default')).toThrowError(
+      /DOCKERHUB_PLAN_SIGNING_SECRET/
+    );
+
+    // Consumer with matching secret + shared 0600 journal verifies once and rejects replay
+    const consumer1 = new HybridSafeModePlanner({
+      signingSecret: sharedSecret,
+      journalFile,
+      nowMs: () => now,
+    });
+    const consumedPortable = consumer1.verifyAndConsumePortable(portablePlan, 'default');
+    expect(consumedPortable.plan_id).toBe(portablePlan.plan_id);
+    expect(fs.statSync(journalFile).mode & 0o077).toBe(0);
+
+    const consumer2 = new HybridSafeModePlanner({
+      signingSecret: sharedSecret,
+      journalFile,
+      nowMs: () => now,
+    });
+    expect(() => consumer2.verifyAndConsumePortable(portablePlan, 'default')).toThrowError(
+      /anti-replay/
+    );
+
+    // Malformed / tampered / expired portable plans rejected
+    expect(() => consumer2.verifyAndConsumePortable(null, 'default')).toThrowError(
+      /Malformed Safe Mode plan/
+    );
+    expect(() =>
+      consumer2.verifyAndConsumePortable(
+        { ...portablePlan, plan_id: 'plan_unconsumed_acct', account: 'other' },
+        'default'
+      )
+    ).toThrowError(/account mismatch/);
+    expect(() =>
+      consumer2.verifyAndConsumePortable(
+        {
+          ...portablePlan,
+          plan_id: 'plan_unconsumed_ttl',
+          expires_at: new Date(now + 400_000).toISOString(),
+        },
+        'default'
+      )
+    ).toThrowError(/300s/);
+
+    // SafePlanJournal prunes expired entries on next write
+    const journal = new SafePlanJournal(journalFile, () => now + 200_000);
+    expect(journal.isConsumed(portablePlan.plan_id)).toBe(false);
+    journal.markConsumed('plan_fresh', now + 300_000);
+    expect(journal.isConsumed('plan_fresh')).toBe(true);
   });
 
   it('REQ-018 plans governed tag pruning with keep_last, age/stale filters, regex, D1-D3/D8, and max_delete <= 100', async () => {
@@ -217,25 +325,35 @@ describe('Wave 2 Guardrails D1-D8, HMAC Safe Mode & Governed Pruning (REQ-015..R
       nowMs: () => Date.parse('2026-12-24T00:00:00Z'),
     });
 
-    // Add extra ephemeral tags including one sharing latest digest (D8)
+    // Add extra ephemeral tags including one placed BEFORE latest sharing latest digest (D8 ordering check!)
+    // and one newly pushed tag with tag_last_pulled: null that must NOT be falsely deleted as stale!
     const tags = fake.tags.get('acme/webapp')!;
     const sharedDigest = tags[0]!.digest;
+    tags.unshift({
+      name: 'dev-shared-before-latest',
+      digest: sharedDigest,
+      full_size: 100_000,
+      last_updated: '2026-05-01T00:00:00Z',
+      tag_last_pulled: null,
+      tag_status: 'active',
+      images: [],
+    });
     tags.push(
-      {
-        name: 'dev-shared',
-        digest: sharedDigest,
-        full_size: 100_000,
-        last_updated: '2026-05-01T00:00:00Z',
-        tag_last_pulled: null,
-        tag_status: 'active',
-        images: [],
-      },
       {
         name: 'dev-old-2',
         digest: `sha256:${'9'.repeat(64)}`,
         full_size: 50_000,
         last_updated: '2026-04-01T00:00:00Z',
         tag_last_pulled: '2026-04-02T00:00:00Z',
+        tag_status: 'active',
+        images: [],
+      },
+      {
+        name: 'dev-just-pushed-never-pulled',
+        digest: `sha256:${'8'.repeat(64)}`,
+        full_size: 50_000,
+        last_updated: '2026-12-23T23:00:00Z',
+        tag_last_pulled: null,
         tag_status: 'active',
         images: [],
       }
@@ -249,10 +367,11 @@ describe('Wave 2 Guardrails D1-D8, HMAC Safe Mode & Governed Pruning (REQ-015..R
       stalePullDays: 30,
       includeRegex: '^dev-',
       excludeRegex: '^dev-never$',
-      maxDelete: 2,
+      maxDelete: 3,
     });
-    expect(plan.targets).toHaveLength(2);
-    expect(plan.warnings.some((w) => w.includes('D8:') || w.includes('max_delete=2'))).toBe(true);
+    expect(plan.targets.map((t) => t.id)).toContain('dev-shared-before-latest');
+    expect(plan.targets.map((t) => t.id)).not.toContain('dev-just-pushed-never-pulled');
+    expect(plan.warnings.some((w) => w.includes('D8:') && w.includes('latest'))).toBe(true);
     expect(plan.skipped_protected.some((s) => s.reason === 'D2_PROTECTED_LATEST')).toBe(true);
     expect(plan.skipped_protected.some((s) => s.reason === 'D3_IMMUTABLE_TAG')).toBe(true);
 
@@ -263,19 +382,26 @@ describe('Wave 2 Guardrails D1-D8, HMAC Safe Mode & Governed Pruning (REQ-015..R
     await expect(
       planPruneTags(ctx, { namespace: 'acme', repository: 'webapp', keepLast: -1 })
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(
+      planPruneTags(ctx, { namespace: 'acme', repository: 'webapp', olderThanDays: -1 })
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(
+      planPruneTags(ctx, { namespace: 'acme', repository: 'webapp', stalePullDays: -5 })
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
 
     // Clean up extra tags
+    tags.shift();
     tags.splice(4);
 
-    // Output envelope truncation <= 16 KiB + error envelope
+    // Output envelope strict UTF-8 byte cap <= maxBytes (including escaped quotes & multibyte emoji)
     const huge = buildSuccessToolResult({
       account: 'default',
-      data: { blob: 'x'.repeat(25_000) },
+      data: { blob: '"🔥'.repeat(8_000) },
       durationMs: 12,
       maxBytes: 1024,
     });
     expect(huge.structuredContent.meta.truncated).toBe(true);
-    expect(Buffer.byteLength(huge.content[0].text, 'utf8')).toBeLessThanOrEqual(1536);
+    expect(Buffer.byteLength(huge.content[0].text, 'utf8')).toBeLessThanOrEqual(1024);
 
     const errEnv = buildErrorToolResult(new Error('boom'), 'default', 5);
     expect(errEnv.isError).toBe(true);

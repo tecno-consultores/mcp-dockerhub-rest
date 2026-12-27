@@ -79,6 +79,14 @@ function validateMaxDelete(maxDelete: number): void {
   }
 }
 
+function validateOptionalDays(value: number | undefined, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (!Number.isFinite(value) || value < 0) {
+    throw validationError(`${name} must be a non-negative finite number.`);
+  }
+  return value;
+}
+
 function compilePrunePolicy(input: PruneTagsPlanInput): CompiledPrunePolicy {
   const keepLast = input.keepLast ?? DEFAULT_KEEP_LAST;
   const maxDelete = input.maxDelete ?? DEFAULT_MAX_DELETE;
@@ -91,18 +99,27 @@ function compilePrunePolicy(input: PruneTagsPlanInput): CompiledPrunePolicy {
     allowDeleteSemver: input.protectSemver === false,
     allowDeleteNMinus1: input.protectNMinus1 === false,
     ...definedFields({
-      olderThanDays: input.olderThanDays,
-      stalePullDays: input.stalePullDays,
+      olderThanDays: validateOptionalDays(input.olderThanDays, 'older_than_days'),
+      stalePullDays: validateOptionalDays(input.stalePullDays, 'stale_pull_days'),
       includeRe: input.includeRegex ? validateSafeRegex(input.includeRegex) : undefined,
       excludeRe: input.excludeRegex ? validateSafeRegex(input.excludeRegex) : undefined,
     }),
   };
 }
 
-function isOlderThan(isoDate: string | null | undefined, days: number, nowMs: number): boolean {
-  if (!isoDate) return true;
+function isTimestampOlderThan(
+  isoDate: string | null | undefined,
+  days: number,
+  nowMs: number
+): boolean {
+  if (!isoDate) return false;
   const parsed = Date.parse(isoDate);
   return !Number.isNaN(parsed) && nowMs - parsed >= days * DAY_MS;
+}
+
+function isStalePullEligible(tag: HubTagRecord, days: number, nowMs: number): boolean {
+  const referenceDate = tag.tag_last_pulled ?? tag.last_updated;
+  return isTimestampOlderThan(referenceDate, days, nowMs);
 }
 
 function matchesRegexFilters(name: string, policy: CompiledPrunePolicy): boolean {
@@ -113,13 +130,12 @@ function matchesRegexFilters(name: string, policy: CompiledPrunePolicy): boolean
 function matchesAgeFilters(tag: HubTagRecord, policy: CompiledPrunePolicy, nowMs: number): boolean {
   if (
     policy.olderThanDays !== undefined &&
-    !isOlderThan(tag.last_updated, policy.olderThanDays, nowMs)
+    !isTimestampOlderThan(tag.last_updated, policy.olderThanDays, nowMs)
   ) {
     return false;
   }
   return (
-    policy.stalePullDays === undefined ||
-    isOlderThan(tag.tag_last_pulled, policy.stalePullDays, nowMs)
+    policy.stalePullDays === undefined || isStalePullEligible(tag, policy.stalePullDays, nowMs)
   );
 }
 
@@ -160,16 +176,37 @@ function appendPruneTarget(
   acc.reclaimBytes += shared.length > 0 ? 0 : (tag.full_size ?? 0);
 }
 
+function parseUpdatedMs(iso?: string): number {
+  if (!iso) return Number.NEGATIVE_INFINITY;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+}
+
+function precomputeProtectedNames(
+  sorted: readonly HubTagRecord[],
+  evalCtx: EvaluationContext
+): { readonly protectedNames: Set<string>; readonly exclusions: Map<string, string> } {
+  const protectedNames = new Set<string>();
+  const exclusions = new Map<string, string>();
+  for (let i = 0; i < sorted.length; i += 1) {
+    const tag = sorted[i]!;
+    const reason = classifyTagExclusion(tag, i, evalCtx);
+    if (reason) {
+      protectedNames.add(tag.name);
+      exclusions.set(tag.name, reason);
+    }
+  }
+  return { protectedNames, exclusions };
+}
+
 function evaluateOneTag(
   tag: HubTagRecord,
-  index: number,
+  exclusionReason: string | undefined,
   evalCtx: EvaluationContext,
   acc: EvaluationAccumulator
 ): boolean {
-  const reason = classifyTagExclusion(tag, index, evalCtx);
-  if (reason) {
-    acc.skipped.push({ target: tag.name, reason });
-    acc.protectedNames.add(tag.name);
+  if (exclusionReason) {
+    acc.skipped.push({ target: tag.name, reason: exclusionReason });
     return true;
   }
   const eligible =
@@ -185,18 +222,20 @@ function evaluateOneTag(
 }
 
 function evaluatePruneCandidates(evalCtx: EvaluationContext): EvaluationAccumulator {
-  const sorted = [...evalCtx.allTags].sort((a, b) =>
-    (b.last_updated ?? '').localeCompare(a.last_updated ?? '')
-  );
+  const sorted = [...evalCtx.allTags].sort((a, b) => {
+    const diff = parseUpdatedMs(b.last_updated) - parseUpdatedMs(a.last_updated);
+    return diff !== 0 ? diff : a.name.localeCompare(b.name);
+  });
+  const { protectedNames, exclusions } = precomputeProtectedNames(sorted, evalCtx);
   const acc: EvaluationAccumulator = {
     targets: [],
     skipped: [],
     warnings: [],
-    protectedNames: new Set<string>(),
+    protectedNames,
     reclaimBytes: 0,
   };
-  for (let i = 0; i < sorted.length; i += 1) {
-    if (!evaluateOneTag(sorted[i]!, i, evalCtx, acc)) break;
+  for (const tag of sorted) {
+    if (!evaluateOneTag(tag, exclusions.get(tag.name), evalCtx, acc)) break;
   }
   return acc;
 }
@@ -224,6 +263,11 @@ export async function planPruneTags(
       immutable: repoMeta.immutable_tags_settings,
     }),
   });
+  if (tagsPage.truncated) {
+    evalResult.warnings.push(
+      'Repository exceeds 500 tags; plan evaluated only the first 500 tags.'
+    );
+  }
   return ctx.planner.createPlan({
     account: account.id,
     action: 'prune_tags',

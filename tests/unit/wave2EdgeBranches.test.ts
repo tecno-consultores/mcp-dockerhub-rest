@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Tecno Consultores
 
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadRuntimeConfig } from '../../src/config/inventory.js';
 import { buildSuccessToolResult } from '../../src/mcp/outputEnvelope.js';
 import { createServiceContext } from '../../src/mcp/server.js';
+import { diffNamespaceState } from '../../src/services/complianceService.js';
 import { getImmutableTags } from '../../src/services/immutableService.js';
 import { auditSecurityPosture } from '../../src/services/postureService.js';
 import { planPruneTags } from '../../src/services/pruneService.js';
@@ -29,13 +33,16 @@ import { FakeDockerHubServer } from '../helpers/fakeDockerHubServer.js';
 describe('Wave 2 Service Edge Branches & Partial-Data Safety (REQ-012..REQ-020)', () => {
   const fake = new FakeDockerHubServer();
   let baseUrl = '';
+  let tmpDir = '';
 
   beforeAll(async () => {
     baseUrl = await fake.start();
+    tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'mcp-dh-w2-'));
   });
 
   afterAll(async () => {
     await fake.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   function makeFullCtx(envExtra: Record<string, string> = {}) {
@@ -335,10 +342,13 @@ describe('Wave 2 Service Edge Branches & Partial-Data Safety (REQ-012..REQ-020)'
     ]);
     fake.manifests.set('acme/labeled-app:1.1.0', fake.manifests.get('acme/webapp:1.1.0')!);
 
+    const baselineSnap = path.join(tmpDir, 'clean-baseline.json');
+    await diffNamespaceState(ctx, { namespace: 'acme', saveSnapshotPath: baselineSnap });
+
     const cleanAudit = await auditSecurityPosture(ctx, {
       namespace: 'acme',
       repository: 'labeled-app',
-      driftDetected: false,
+      baselineFile: baselineSnap,
     });
     const cleanByRule = new Map(cleanAudit.findings.map((f) => [f.ruleId, f.status]));
     expect(cleanByRule.get('HUB-SEC-009')).toBe('PASS');

@@ -2,10 +2,20 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import * as dns from 'node:dns/promises';
+import type { LookupAddress, LookupOptions } from 'node:dns';
 import * as net from 'node:net';
+import {
+  Agent,
+  fetch as undiciFetch,
+  type RequestInit as UndiciRequestInit,
+  type Response as UndiciResponse,
+} from 'undici';
 import { DockerHubError, securityError } from './errors.js';
+import { isPrivateOrReservedIp } from './ipRange.js';
 
-export type OutboundPurpose = 'hub' | 'oci' | 'oci-blob' | 'docs' | 'npm-update' | 'webhook';
+export { isPrivateIpv4, isPrivateIpv6, isPrivateOrReservedIp } from './ipRange.js';
+
+export type OutboundPurpose = 'hub' | 'oci' | 'oci-blob' | 'npm-update' | 'webhook';
 
 export interface DnsRecord {
   readonly address: string;
@@ -32,74 +42,22 @@ export interface SafeFetchResult {
   readonly url: string;
 }
 
+type FetchLikeResponse = Response | UndiciResponse;
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
-const DOCS_MAX_BODY_BYTES = 1024 * 1024;
 
 const ALLOWLIST_EXACT: Readonly<Record<OutboundPurpose, readonly string[]>> = {
   hub: ['hub.docker.com'],
   oci: ['auth.docker.io', 'registry-1.docker.io'],
   'oci-blob': ['registry-1.docker.io', 'production.cloudflare.docker.com'],
-  docs: ['docs.docker.com'],
   'npm-update': ['registry.npmjs.org'],
   webhook: [],
 };
 
 const BLOB_CDN_SUFFIXES = ['.cloudflare.docker.com', '.r2.cloudflarestorage.com'];
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-
-// Numeric IPv4 private/reserved CIDR ranges [startU32, endU32]
-const PRIVATE_IPV4_RANGES: readonly (readonly [number, number])[] = [
-  [0x00000000, 0x00ffffff], // 0.0.0.0/8
-  [0x0a000000, 0x0affffff], // 10.0.0.0/8
-  [0x64400000, 0x647fffff], // 100.64.0.0/10
-  [0x7f000000, 0x7fffffff], // 127.0.0.0/8
-  [0xa9fe0000, 0xa9feffff], // 169.254.0.0/16
-  [0xac100000, 0xac1fffff], // 172.16.0.0/12
-  [0xc0000000, 0xc00000ff], // 192.0.0.0/24
-  [0xc0a80000, 0xc0a8ffff], // 192.168.0.0/16
-  [0xc6120000, 0xc613ffff], // 198.18.0.0/15
-  [0xe0000000, 0xffffffff], // 224.0.0.0/4 + reserved
-];
-
-function parseIpv4ToU32(ip: string): number | undefined {
-  if (net.isIP(ip) !== 4) return undefined;
-  const parts = ip.split('.').map((p) => Number.parseInt(p, 10));
-  return ((parts[0]! << 24) | (parts[1]! << 16) | (parts[2]! << 8) | parts[3]!) >>> 0;
-}
-
-export function isPrivateIpv4(ip: string): boolean {
-  const num = parseIpv4ToU32(ip);
-  if (num === undefined) return true;
-  return PRIVATE_IPV4_RANGES.some(([lo, hi]) => num >= lo && num <= hi);
-}
-
-function extractMappedIpv4(lower: string): string | undefined {
-  if (!lower.startsWith('::ffff:')) return undefined;
-  const tail = lower.slice(7);
-  return net.isIP(tail) === 4 ? tail : undefined;
-}
-
-function isPrivateIpv6Prefix(lower: string): boolean {
-  const first = lower.split(':')[0] ?? '';
-  return /^(?:fc|fd|ff|fe[89ab])/.test(first);
-}
-
-export function isPrivateIpv6(ip: string): boolean {
-  const lower = ip.toLowerCase().replace(/^\[|\]$/g, '');
-  if (lower === '::' || lower === '::1') return true;
-  const mapped = extractMappedIpv4(lower);
-  if (mapped !== undefined) return isPrivateIpv4(mapped);
-  return isPrivateIpv6Prefix(lower);
-}
-
-export function isPrivateOrReservedIp(ip: string): boolean {
-  const kind = net.isIP(ip);
-  if (kind === 4) return isPrivateIpv4(ip);
-  if (kind === 6) return isPrivateIpv6(ip);
-  return true;
-}
 
 function isAllowedWebhookHost(lower: string): boolean {
   return lower.length > 0 && lower !== 'localhost' && !lower.endsWith('.localhost');
@@ -124,13 +82,18 @@ function isHttps443(parsed: URL): boolean {
   return parsed.protocol === 'https:' && (parsed.port === '' || parsed.port === '443');
 }
 
+function isAllowedLocalOrigin(origin: string, allowLocalOrigin?: string): boolean {
+  if (!allowLocalOrigin) return false;
+  return allowLocalOrigin.split(',').some((allowed) => allowed.trim() === origin);
+}
+
 export function assertAllowedOutboundUrl(
   rawUrl: string,
   purpose: OutboundPurpose,
   allowLocalOrigin?: string
 ): URL {
   const parsed = parseOutboundUrl(rawUrl);
-  if (allowLocalOrigin && parsed.origin === allowLocalOrigin) return parsed;
+  if (isAllowedLocalOrigin(parsed.origin, allowLocalOrigin)) return parsed;
   if (!isHttps443(parsed)) {
     throw securityError('SSRF_BLOCKED', 'Only HTTPS :443 outbound requests are permitted.');
   }
@@ -143,7 +106,7 @@ export function assertAllowedOutboundUrl(
   return parsed;
 }
 
-const defaultDnsResolver: DnsResolver = async (hostname) => {
+export const defaultDnsResolver: DnsResolver = async (hostname) => {
   const results = await dns.lookup(hostname, { all: true, verbatim: true });
   return results.map((item) => ({ address: item.address }));
 };
@@ -154,16 +117,11 @@ function assertPublicIpLiteral(cleaned: string): void {
   }
 }
 
-export async function assertPublicHostname(
-  hostname: string,
-  resolver: DnsResolver = defaultDnsResolver
-): Promise<void> {
-  const cleaned = hostname.replace(/^\[|\]$/g, '');
-  if (net.isIP(cleaned) !== 0) {
-    assertPublicIpLiteral(cleaned);
-    return;
-  }
-  const records = await resolver(cleaned);
+function toLookupAddress(address: string): LookupAddress {
+  return { address, family: net.isIP(address) === 6 ? 6 : 4 };
+}
+
+function assertResolvedPublicRecords(cleaned: string, records: readonly DnsRecord[]): void {
   if (records.length === 0 || records.some((rec) => isPrivateOrReservedIp(rec.address))) {
     throw securityError(
       'SSRF_BLOCKED',
@@ -172,47 +130,182 @@ export async function assertPublicHostname(
   }
 }
 
-async function readBoundedBody(response: Response, maxBytes: number): Promise<string> {
+export async function resolvePublicAddresses(
+  hostname: string,
+  resolver: DnsResolver = defaultDnsResolver
+): Promise<readonly LookupAddress[]> {
+  const cleaned = hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(cleaned) !== 0) {
+    assertPublicIpLiteral(cleaned);
+    return [toLookupAddress(cleaned)];
+  }
+  const records = await resolver(cleaned);
+  assertResolvedPublicRecords(cleaned, records);
+  return records.map((rec) => toLookupAddress(rec.address));
+}
+
+export async function assertPublicHostname(
+  hostname: string,
+  resolver: DnsResolver = defaultDnsResolver
+): Promise<void> {
+  await resolvePublicAddresses(hostname, resolver);
+}
+
+type NodeLookupCallback = (
+  err: NodeJS.ErrnoException | null,
+  address: string | LookupAddress[],
+  family?: number
+) => void;
+
+function dispatchLookupResult(
+  addresses: readonly LookupAddress[],
+  options: LookupOptions,
+  cb: NodeLookupCallback
+): void {
+  if (options.all) {
+    cb(null, [...addresses]);
+    return;
+  }
+  const first = addresses[0]!;
+  cb(null, first.address, first.family);
+}
+
+export function createSsrfSafeAgent(resolver: DnsResolver = defaultDnsResolver): Agent {
+  return new Agent({
+    connect: {
+      lookup: (hostname: string, options: LookupOptions, cb: NodeLookupCallback) => {
+        void resolvePublicAddresses(hostname, resolver)
+          .then((addrs) => dispatchLookupResult(addrs, options, cb))
+          .catch((err: unknown) => {
+            cb(err as NodeJS.ErrnoException, '', 4);
+          });
+      },
+    },
+  });
+}
+
+let cachedDefaultAgent: Agent | undefined;
+
+function getDefaultSafeAgent(): Agent {
+  if (!cachedDefaultAgent || cachedDefaultAgent.closed) {
+    cachedDefaultAgent = createSsrfSafeAgent(defaultDnsResolver);
+  }
+  return cachedDefaultAgent;
+}
+
+async function readStreamBounded(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number
+): Promise<string> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const step = await reader.read();
+      if (step.done) break;
+      total += step.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw securityError('SSRF_BLOCKED', `Response body exceeds ${String(maxBytes)} bytes.`);
+      }
+      chunks.push(step.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readBoundedBody(response: FetchLikeResponse, maxBytes: number): Promise<string> {
   const lenHeader = response.headers.get('content-length');
   if (lenHeader && Number.parseInt(lenHeader, 10) > maxBytes) {
     throw securityError('SSRF_BLOCKED', `Response Content-Length exceeds ${String(maxBytes)} B.`);
   }
-  const buf = new Uint8Array(await response.arrayBuffer());
-  if (buf.byteLength > maxBytes) {
-    throw securityError('SSRF_BLOCKED', `Response body exceeds ${String(maxBytes)} bytes.`);
-  }
-  return new TextDecoder('utf-8').decode(buf);
+  if (!response.body) return '';
+  return readStreamBounded(response.body as ReadableStream<Uint8Array>, maxBytes);
 }
 
 function resolveMaxBytes(guard: SsrfGuardOptions): number {
-  if (guard.maxBodyBytes !== undefined) return guard.maxBodyBytes;
-  return guard.purpose === 'docs' ? DOCS_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
+  return guard.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
 }
 
 function resolveRedirectPurpose(purpose: OutboundPurpose): OutboundPurpose {
   return purpose === 'oci' ? 'oci-blob' : purpose;
 }
 
-async function performSingleFetch(
+function sanitizeRedirectInit(init: RequestInit, prevOrigin: string, nextUrl: URL): RequestInit {
+  if (prevOrigin === nextUrl.origin) return init;
+  const headers = new Headers(init.headers);
+  headers.delete('authorization');
+  headers.delete('cookie');
+  return { ...init, headers };
+}
+
+function mapNetworkError(err: unknown): DockerHubError {
+  if (err instanceof DockerHubError) return err;
+  const cause = err instanceof Error ? err.cause : undefined;
+  if (cause instanceof DockerHubError) return cause;
+  const msg = err instanceof Error ? err.message : String(err);
+  return new DockerHubError(`Upstream network failure: ${msg}`, {
+    code: 'NETWORK_ERROR',
+    exitCode: 4,
+    retryable: true,
+  });
+}
+
+function buildUndiciHeaders(headers?: RequestInit['headers']): Record<string, string> {
+  const out: Record<string, string> = {};
+  new Headers(headers).forEach((value, key) => {
+    out[key] = value;
+  });
+  return out;
+}
+
+async function fetchWithPinnedAgent(
   targetUrl: string,
   init: RequestInit,
-  guard: SsrfGuardOptions
-): Promise<Response> {
-  const timeoutMs = Math.min(guard.timeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
-  const fetchFn = guard.fetchFn ?? fetch;
+  timeoutMs: number,
+  resolver?: DnsResolver
+): Promise<UndiciResponse> {
+  const agent = resolver ? createSsrfSafeAgent(resolver) : getDefaultSafeAgent();
+  const reqInit: UndiciRequestInit = {
+    method: init.method ?? 'GET',
+    headers: buildUndiciHeaders(init.headers),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(timeoutMs),
+    dispatcher: agent,
+    ...(typeof init.body === 'string' ? { body: init.body } : {}),
+  };
   try {
-    return await fetchFn(targetUrl, {
-      ...init,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    return await undiciFetch(targetUrl, reqInit);
+  } finally {
+    if (resolver) await agent.close();
+  }
+}
+
+function shouldUseDirectFetch(parsed: URL, guard: SsrfGuardOptions): boolean {
+  return Boolean(guard.fetchFn) || isAllowedLocalOrigin(parsed.origin, guard.allowLocalOrigin);
+}
+
+async function performSingleFetch(
+  parsed: URL,
+  init: RequestInit,
+  guard: SsrfGuardOptions
+): Promise<FetchLikeResponse> {
+  const timeoutMs = Math.min(guard.timeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
+  try {
+    if (shouldUseDirectFetch(parsed, guard)) {
+      const fn = guard.fetchFn ?? fetch;
+      return await fn(parsed.toString(), {
+        ...init,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    }
+    return await fetchWithPinnedAgent(parsed.toString(), init, timeoutMs, guard.dnsResolver);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new DockerHubError(`Upstream network failure: ${msg}`, {
-      code: 'NETWORK_ERROR',
-      exitCode: 4,
-      retryable: true,
-    });
+    throw mapNetworkError(err);
   }
 }
 
@@ -222,7 +315,7 @@ async function validateTarget(
   guard: SsrfGuardOptions
 ): Promise<URL> {
   const parsed = assertAllowedOutboundUrl(rawUrl, purpose, guard.allowLocalOrigin);
-  if (!guard.allowLocalOrigin || parsed.origin !== guard.allowLocalOrigin) {
+  if (!isAllowedLocalOrigin(parsed.origin, guard.allowLocalOrigin)) {
     await assertPublicHostname(parsed.hostname, guard.dnsResolver);
   }
   return parsed;
@@ -237,12 +330,20 @@ function assertNotOffline(guard: SsrfGuardOptions): void {
   });
 }
 
-function resolveNextRedirect(response: Response, parsed: URL, remainingHops: number): string {
+function resolveNextRedirect(response: FetchLikeResponse, parsed: URL, remainingHops: number): URL {
   const loc = response.headers.get('location');
   if (!loc || remainingHops <= 0) {
     throw securityError('SSRF_BLOCKED', 'Redirect limit exceeded or missing Location header.');
   }
-  return new URL(loc, parsed).toString();
+  return new URL(loc, parsed);
+}
+
+function toStandardHeaders(raw: FetchLikeResponse['headers']): Headers {
+  const headers = new Headers();
+  raw.forEach((value, key) => {
+    headers.append(key, value);
+  });
+  return headers;
 }
 
 export async function safeFetch(
@@ -253,15 +354,23 @@ export async function safeFetch(
   assertNotOffline(guard);
   const maxRedirects = guard.maxRedirects ?? 2;
   let currentUrl = rawUrl;
+  let currentInit = init;
   let purpose = guard.purpose;
   for (let hop = 0; ; hop += 1) {
     const parsed = await validateTarget(currentUrl, purpose, guard);
-    const response = await performSingleFetch(parsed.toString(), init, guard);
+    const response = await performSingleFetch(parsed, currentInit, guard);
     if (!REDIRECT_STATUSES.has(response.status)) {
       const bodyText = await readBoundedBody(response, resolveMaxBytes(guard));
-      return { status: response.status, headers: response.headers, bodyText, url: parsed.href };
+      return {
+        status: response.status,
+        headers: toStandardHeaders(response.headers),
+        bodyText,
+        url: parsed.href,
+      };
     }
-    currentUrl = resolveNextRedirect(response, parsed, maxRedirects - hop);
+    const nextParsed = resolveNextRedirect(response, parsed, maxRedirects - hop);
+    currentInit = sanitizeRedirectInit(currentInit, parsed.origin, nextParsed);
+    currentUrl = nextParsed.toString();
     purpose = resolveRedirectPurpose(purpose);
   }
 }

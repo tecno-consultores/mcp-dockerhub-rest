@@ -8,12 +8,19 @@ const REPO_CHARS_RE = /^[a-z0-9][a-z0-9._-]{0,254}$/;
 const REPO_END_RE = /[a-z0-9]$/;
 const REPO_DOUBLE_SEP_RE = /[._-]{2}/;
 const TAG_RE = /^\w[\w.-]{0,127}$/;
+const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_REGEX_LEN = 256;
 const QUANTIFIERS = new Set(['*', '+', '?', '{']);
-const REPEAT_PREV = new Set(['*', '+', '}']);
+const REPEAT_PREV = new Set(['*', '+', '?', '}']);
+const LAZY_BASE = new Set(['*', '+', '}']);
 const LOOKAROUND_CHARS = new Set(['=', '!']);
+
+interface GroupFrame {
+  hasQuantifier: boolean;
+  hasAlternation: boolean;
+}
 
 export function validateNamespace(value: string): string {
   const trimmed = value.trim();
@@ -65,6 +72,23 @@ export function validateTag(value: string): string {
   return trimmed;
 }
 
+export function validateWebhookSlug(value: string): string {
+  const trimmed = value.trim();
+  if (!SLUG_RE.test(trimmed) || trimmed.includes('..')) {
+    throw validationError(
+      `Invalid webhook slug "${trimmed}". Expected 1-128 alphanumeric/._- characters.`
+    );
+  }
+  return trimmed;
+}
+
+export function validateGroupId(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw validationError(`Invalid group_id "${String(value)}". Expected positive integer.`);
+  }
+  return value;
+}
+
 export function validateDigest(value: string): string {
   const trimmed = value.trim();
   if (!DIGEST_RE.test(trimmed)) {
@@ -94,7 +118,10 @@ function isBackrefAt(pattern: string, i: number): boolean {
 }
 
 function isLookaroundAt(pattern: string, i: number): boolean {
-  return pattern.charAt(i + 1) === '?' && LOOKAROUND_CHARS.has(pattern.charAt(i + 2));
+  if (pattern.charAt(i + 1) !== '?') return false;
+  const third = pattern.charAt(i + 2);
+  if (LOOKAROUND_CHARS.has(third)) return true;
+  return third === '<' && LOOKAROUND_CHARS.has(pattern.charAt(i + 3));
 }
 
 function updateCharClass(ch: string, inClass: boolean): boolean {
@@ -103,59 +130,75 @@ function updateCharClass(ch: string, inClass: boolean): boolean {
   return inClass;
 }
 
-function handleGroupClose(pattern: string, i: number, stack: boolean[]): void {
-  const hadInner = stack.pop() === true;
-  if (!hadInner) return;
-  if (QUANTIFIERS.has(pattern.charAt(i + 1))) {
-    throw validationError('Nested quantified regex groups are forbidden (ReDoS guard).');
-  }
-  if (stack.length > 0) {
-    stack[stack.length - 1] = true;
-  }
+function propagateFrameToParent(frame: GroupFrame, stack: GroupFrame[]): void {
+  const parent = stack[stack.length - 1];
+  if (!parent) return;
+  if (frame.hasQuantifier) parent.hasQuantifier = true;
+  if (frame.hasAlternation) parent.hasAlternation = true;
 }
 
-function handleQuantifierToken(pattern: string, i: number, stack: boolean[]): void {
-  if (REPEAT_PREV.has(pattern.charAt(i - 1))) {
+function handleGroupClose(pattern: string, i: number, stack: GroupFrame[]): void {
+  const frame = stack.pop();
+  if (!frame) return;
+  const isQuantified = QUANTIFIERS.has(pattern.charAt(i + 1));
+  if (isQuantified && (frame.hasQuantifier || frame.hasAlternation)) {
+    throw validationError(
+      'Nested quantified or alternated regex groups are forbidden (ReDoS guard).'
+    );
+  }
+  propagateFrameToParent(frame, stack);
+}
+
+function isValidLazyModifier(pattern: string, i: number): boolean {
+  if (pattern.charAt(i) !== '?') return false;
+  const prev = pattern.charAt(i - 1);
+  const prevPrev = i >= 2 ? pattern.charAt(i - 2) : '';
+  return LAZY_BASE.has(prev) && !REPEAT_PREV.has(prevPrev);
+}
+
+function handleQuantifierToken(pattern: string, i: number, stack: GroupFrame[]): void {
+  if (!isValidLazyModifier(pattern, i) && REPEAT_PREV.has(pattern.charAt(i - 1))) {
     throw validationError('Adjacent regex quantifiers are forbidden (ReDoS guard).');
   }
-  if (stack.length > 0) {
-    stack[stack.length - 1] = true;
-  }
+  const top = stack[stack.length - 1];
+  if (top) top.hasQuantifier = true;
 }
 
-function handleGroupOpen(pattern: string, i: number, stack: boolean[]): void {
+function handleGroupOpen(pattern: string, i: number, stack: GroupFrame[]): void {
   if (isLookaroundAt(pattern, i)) {
     throw validationError('Regex lookarounds are forbidden (ReDoS guard).');
   }
-  stack.push(false);
+  stack.push({ hasQuantifier: false, hasAlternation: false });
 }
 
-function checkTokenSafety(pattern: string, i: number, stack: boolean[]): void {
+function markAlternation(stack: GroupFrame[]): void {
+  const top = stack[stack.length - 1];
+  if (top) top.hasAlternation = true;
+}
+
+function checkTokenSafety(pattern: string, i: number, stack: GroupFrame[]): void {
   const ch = pattern.charAt(i);
-  if (ch === '(') {
-    handleGroupOpen(pattern, i, stack);
-  } else if (ch === ')') {
-    handleGroupClose(pattern, i, stack);
-  } else if (QUANTIFIERS.has(ch)) {
-    handleQuantifierToken(pattern, i, stack);
-  }
+  if (ch === '(') handleGroupOpen(pattern, i, stack);
+  else if (ch === ')') handleGroupClose(pattern, i, stack);
+  else if (ch === '|') markAlternation(stack);
+  else if (QUANTIFIERS.has(ch)) handleQuantifierToken(pattern, i, stack);
 }
 
-function processEscape(pattern: string, i: number): number {
-  if (isBackrefAt(pattern, i)) {
+function processEscape(pattern: string, i: number, inClass: boolean): number {
+  if (!inClass && isBackrefAt(pattern, i)) {
     throw validationError('Regex backreferences are forbidden (ReDoS guard).');
   }
   return i + 1;
 }
 
 function scanGroupSafety(pattern: string): void {
-  const stack: boolean[] = [];
+  const stack: GroupFrame[] = [];
   let inClass = false;
   let i = 0;
   while (i < pattern.length) {
     const ch = pattern.charAt(i);
     if (ch === '\\') {
-      i = processEscape(pattern, i) + 1;
+      i = processEscape(pattern, i, inClass) + 1;
       continue;
     }
     inClass = updateCharClass(ch, inClass);

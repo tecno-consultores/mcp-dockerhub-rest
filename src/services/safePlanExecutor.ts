@@ -6,6 +6,7 @@ import type { AccountConfig } from '../config/inventory.js';
 import type { ToolsetProfile } from '../config/profiles.js';
 import { DockerHubError, securityError } from '../security/errors.js';
 import {
+  assertD1ProtectedRepo,
   assertD5RepoDeleteAllowed,
   assertD6TokenMutationsAllowed,
   assertD7NotSelfToken,
@@ -21,6 +22,11 @@ export interface ExecuteSafePlanInput {
   readonly account?: string;
   readonly planId: string;
   readonly signature: string;
+}
+
+export interface ExecutePortablePlanInput {
+  readonly account?: string;
+  readonly plan: unknown;
 }
 
 export interface TargetExecutionResult {
@@ -49,12 +55,12 @@ const ACTION_PROFILE_MAP: Readonly<Record<SafePlanAction, ToolsetProfile>> = {
 function enforceTokenPlanGuard(
   ctx: ServiceContext,
   plan: SignedSafePlan,
-  account: AccountConfig
+  account: AccountConfig,
+  activeTokenUuid?: string
 ): void {
-  assertD6TokenMutationsAllowed(ctx.runtime, account, ctx.activeProfile);
+  assertD6TokenMutationsAllowed(ctx.runtime, account, ctx.activeProfile, ctx.principalHasMutate);
   for (const t of plan.targets) {
-    const raw = t.metadata?.['token_label'];
-    assertD7NotSelfToken(account, t.id, typeof raw === 'string' ? raw : undefined);
+    assertD7NotSelfToken(account, t.id, definedFields({ activeTokenUuid }));
   }
 }
 
@@ -63,7 +69,7 @@ function enforceActionGuardrails(
   plan: SignedSafePlan,
   accountId: string
 ): void {
-  const { account } = ctx.getBundle(accountId);
+  const { account, hub } = ctx.getBundle(accountId);
   assertWriteEnabled({
     runtime: ctx.runtime,
     account,
@@ -72,10 +78,11 @@ function enforceActionGuardrails(
     ...definedFields({ principalHasMutate: ctx.principalHasMutate }),
   });
   if (plan.action === 'delete_repository') {
-    assertD5RepoDeleteAllowed(ctx.runtime, account, ctx.activeProfile);
+    assertD5RepoDeleteAllowed(ctx.runtime, account, ctx.activeProfile, ctx.principalHasMutate);
+    if (plan.repository) assertD1ProtectedRepo(plan.repository, ctx.runtime, account, false);
   }
   if (plan.action === 'revoke_access_token') {
-    enforceTokenPlanGuard(ctx, plan, account);
+    enforceTokenPlanGuard(ctx, plan, account, hub.getActiveTokenUuid());
   }
 }
 
@@ -133,12 +140,11 @@ async function execMakePublic(
 ): Promise<TargetExecutionResult> {
   const { hub } = ctx.getBundle(plan.account);
   const { namespace, repository } = validateRepoSlug(target.id);
-  await hub.post(
-    HubEndpoints.repoPrivacy(namespace, repository),
-    { is_private: false },
-    { authRequired: true }
-  );
-  return { target: target.id, status: 'UPDATED', http_status: 200 };
+  const res = await hub.requestRaw('POST', HubEndpoints.repoPrivacy(namespace, repository), {
+    body: { is_private: false },
+    authRequired: true,
+  });
+  return { target: target.id, status: 'UPDATED', http_status: res.status };
 }
 
 async function execRevokeToken(
@@ -147,7 +153,12 @@ async function execRevokeToken(
   target: SafePlanTarget
 ): Promise<TargetExecutionResult> {
   const { hub } = ctx.getBundle(plan.account);
-  const res = await hub.delete(HubEndpoints.accessToken(target.id), { authRequired: true });
+  const rawOrg = target.metadata?.['org'];
+  const endpoint =
+    typeof rawOrg === 'string' && rawOrg.length > 0
+      ? HubEndpoints.orgAccessToken(rawOrg, target.id)
+      : HubEndpoints.accessToken(target.id);
+  const res = await hub.delete(endpoint, { authRequired: true });
   return { target: target.id, status: 'REVOKED', http_status: res.status };
 }
 
@@ -178,6 +189,31 @@ async function executeTargetSafe(
   }
 }
 
+async function runVerifiedPlanTargets(
+  ctx: ServiceContext,
+  accountId: string,
+  verified: SignedSafePlan
+): Promise<ExecuteSafePlanOutput> {
+  const results: TargetExecutionResult[] = [];
+  for (const target of verified.targets) {
+    results.push(await executeTargetSafe(ctx, verified, target));
+  }
+  const partialFailure = results.some((r) => r.status === 'FAILED');
+  ctx.auditLogger.record({
+    event: 'safe_plan.execute',
+    account: accountId,
+    action: verified.action,
+    outcome: partialFailure ? 'PARTIAL' : 'EXECUTED',
+    details: { plan_id: verified.plan_id, total: results.length, partial_failure: partialFailure },
+  });
+  return {
+    plan_id: verified.plan_id,
+    action: verified.action,
+    partial_failure: partialFailure,
+    results,
+  };
+}
+
 export async function executeSafePlan(
   ctx: ServiceContext,
   input: ExecuteSafePlanInput
@@ -192,22 +228,23 @@ export async function executeSafePlan(
   }
   enforceActionGuardrails(ctx, inspection.plan, account.id);
   const verified = ctx.planner.verifyAndConsume(input.planId, input.signature, account.id);
-  const results: TargetExecutionResult[] = [];
-  for (const target of verified.targets) {
-    results.push(await executeTargetSafe(ctx, verified, target));
+  return runVerifiedPlanTargets(ctx, account.id, verified);
+}
+
+export async function executePortableSafePlan(
+  ctx: ServiceContext,
+  input: ExecutePortablePlanInput
+): Promise<ExecuteSafePlanOutput> {
+  const { account } = ctx.getBundle(input.account);
+  const candidate = input.plan as Partial<SignedSafePlan> | null;
+  if (
+    candidate &&
+    typeof candidate === 'object' &&
+    typeof candidate.action === 'string' &&
+    Object.hasOwn(ACTION_PROFILE_MAP, candidate.action)
+  ) {
+    enforceActionGuardrails(ctx, candidate as SignedSafePlan, account.id);
   }
-  const partialFailure = results.some((r) => r.status === 'FAILED');
-  ctx.auditLogger.record({
-    event: 'safe_plan.execute',
-    account: account.id,
-    action: verified.action,
-    outcome: partialFailure ? 'PARTIAL' : 'EXECUTED',
-    details: { plan_id: verified.plan_id, total: results.length, partial_failure: partialFailure },
-  });
-  return {
-    plan_id: verified.plan_id,
-    action: verified.action,
-    partial_failure: partialFailure,
-    results,
-  };
+  const verified = ctx.planner.verifyAndConsumePortable(input.plan, account.id);
+  return runVerifiedPlanTargets(ctx, account.id, verified);
 }

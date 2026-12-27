@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 Tecno Consultores
+
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+const ALL_SCRIPTS = [
+  'scripts/actualizar-grafos-graphify.sh',
+  'scripts/auditar-infra.sh',
+  'scripts/limpieza.sh',
+  'scripts/publicar-mcp.sh',
+  'scripts/qa.sh',
+  'scripts/smoke-npmjs-install.sh',
+  'scripts/verificar-secretos.sh',
+] as const;
+
+function runBash(
+  scriptRelPath: string,
+  args: readonly string[],
+  envExtra: Record<string, string> = {}
+): { readonly status: number; readonly stdout: string; readonly stderr: string } {
+  try {
+    const stdout = execFileSync('bash', [path.join(REPO_ROOT, scriptRelPath), ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, ...envExtra },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 15_000,
+    });
+    return { status: 0, stdout, stderr: '' };
+  } catch (err) {
+    const e = err as { status?: number; stdout?: string; stderr?: string };
+    return {
+      status: e.status ?? 1,
+      stdout: typeof e.stdout === 'string' ? e.stdout : '',
+      stderr: typeof e.stderr === 'string' ? e.stderr : '',
+    };
+  }
+}
+
+describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowlist Invariants (REQ-024, REQ-026, REQ-030)', () => {
+  let sandboxDir = '';
+
+  beforeAll(() => {
+    sandboxDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'mcp-dh-scripts-'));
+  });
+
+  afterAll(() => {
+    fs.rmSync(sandboxDir, { recursive: true, force: true });
+  });
+
+  it('verifies bash -n syntax, +x executable mode, --help, and invalid-flag rejection across all 7 scripts', () => {
+    for (const rel of ALL_SCRIPTS) {
+      const fullPath = path.join(REPO_ROOT, rel);
+      expect(fs.existsSync(fullPath), `${rel} must exist`).toBe(true);
+      expect(fs.statSync(fullPath).mode & 0o111, `${rel} must be executable (+x)`).toBeGreaterThan(
+        0
+      );
+
+      // Real bash -n syntax check
+      execFileSync('bash', ['-n', fullPath], { encoding: 'utf8', timeout: 10_000 });
+
+      // Real --help execution exits 0
+      const help = runBash(rel, ['--help']);
+      expect(help.status, `${rel} --help must exit 0`).toBe(0);
+      expect(help.stdout.length).toBeGreaterThan(10);
+
+      // Unknown flag must fail closed (non-zero)
+      const bad = runBash(rel, ['--definitely-unknown-flag']);
+      expect(bad.status, `${rel} unknown flag must exit non-zero`).not.toBe(0);
+    }
+  });
+
+  it('exercises scripts/limpieza.sh in isolated sandbox (L1 preserves dist/reports, --deep removes dist, --include-reports removes reports)', () => {
+    const repo = path.join(sandboxDir, 'limpieza-sandbox');
+    fs.mkdirSync(path.join(repo, '.stryker-tmp'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'reports'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'coverage'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'fake-pkg.tgz'), 'tgz');
+    fs.writeFileSync(path.join(repo, 'dist', 'cli.js'), '// built');
+    fs.writeFileSync(path.join(repo, 'reports', 'keep.sarif'), '{}');
+
+    // Default L1: removes .stryker-tmp & *.tgz, preserves dist/ and reports/
+    const l1 = runBash('scripts/limpieza.sh', [], { MCP_DOCKERHUB_REPO_ROOT: repo });
+    expect(l1.status).toBe(0);
+    expect(fs.existsSync(path.join(repo, '.stryker-tmp'))).toBe(false);
+    expect(fs.existsSync(path.join(repo, 'fake-pkg.tgz'))).toBe(false);
+    expect(fs.existsSync(path.join(repo, 'dist', 'cli.js'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, 'reports', 'keep.sarif'))).toBe(true);
+
+    // --deep removes dist/ while preserving reports/
+    const deep = runBash('scripts/limpieza.sh', ['--deep'], { MCP_DOCKERHUB_REPO_ROOT: repo });
+    expect(deep.status).toBe(0);
+    expect(fs.existsSync(path.join(repo, 'dist'))).toBe(false);
+    expect(fs.existsSync(path.join(repo, 'reports', 'keep.sarif'))).toBe(true);
+
+    // --include-reports removes coverage/ and reports/
+    const inc = runBash('scripts/limpieza.sh', ['--include-reports'], {
+      MCP_DOCKERHUB_REPO_ROOT: repo,
+    });
+    expect(inc.status).toBe(0);
+    expect(fs.existsSync(path.join(repo, 'reports'))).toBe(false);
+    expect(fs.existsSync(path.join(repo, 'coverage'))).toBe(false);
+  });
+
+  it('exercises scripts/verificar-secretos.sh real permission 0600 checks on .env and accounts.yaml/rbac.yaml in sandbox', () => {
+    const repo = path.join(sandboxDir, 'secrets-sandbox');
+    fs.mkdirSync(repo, { recursive: true });
+
+    // Clean sandbox passes
+    const clean = runBash('scripts/verificar-secretos.sh', [], {
+      MCP_DOCKERHUB_REPO_ROOT: repo,
+      MCP_DOCKERHUB_SKIP_TRIVY: 'true',
+    });
+    expect(clean.status).toBe(0);
+
+    // 0644 accounts.yaml rejected fail-closed
+    const acctPath = path.join(repo, 'accounts.yaml');
+    fs.writeFileSync(acctPath, 'version: 1\n', { mode: 0o644 });
+    fs.chmodSync(acctPath, 0o644);
+    const badPerm = runBash('scripts/verificar-secretos.sh', [], {
+      MCP_DOCKERHUB_REPO_ROOT: repo,
+      MCP_DOCKERHUB_SKIP_TRIVY: 'true',
+    });
+    expect(badPerm.status).not.toBe(0);
+    expect(badPerm.stderr).toContain('0600');
+
+    // Fixing to 0600 passes
+    fs.chmodSync(acctPath, 0o600);
+    const fixedPerm = runBash('scripts/verificar-secretos.sh', [], {
+      MCP_DOCKERHUB_REPO_ROOT: repo,
+      MCP_DOCKERHUB_SKIP_TRIVY: 'true',
+    });
+    expect(fixedPerm.status).toBe(0);
+
+    // 0644 rbac.yaml rejected fail-closed
+    const rbacPath = path.join(repo, 'rbac.yaml');
+    fs.writeFileSync(rbacPath, 'principals: []\n', { mode: 0o644 });
+    fs.chmodSync(rbacPath, 0o644);
+    const badRbac = runBash('scripts/verificar-secretos.sh', [], {
+      MCP_DOCKERHUB_REPO_ROOT: repo,
+      MCP_DOCKERHUB_SKIP_TRIVY: 'true',
+    });
+    expect(badRbac.status).not.toBe(0);
+    expect(badRbac.stderr).toContain('0600');
+  });
+
+  it('verifies structural security invariants in docker-compose.qa.yml, Makefile, lefthook.yml, CI, and package.json', () => {
+    const compose = fs.readFileSync(path.join(REPO_ROOT, 'docker-compose.qa.yml'), 'utf8');
+    expect(compose).toContain('network_mode: none');
+    expect(compose).toContain('no-new-privileges:true');
+    expect(compose).toContain('ALL');
+    expect(compose).toContain("restart: 'no'");
+    expect(compose).toContain('--max-old-space-size=3072');
+
+    const makefile = fs.readFileSync(path.join(REPO_ROOT, 'Makefile'), 'utf8');
+    expect(makefile).toContain('bash ./scripts/qa.sh');
+    expect(makefile).not.toContain('sinfallas/base-node-ionic');
+
+    const lefthook = fs.readFileSync(path.join(REPO_ROOT, 'lefthook.yml'), 'utf8');
+    expect(lefthook).toContain('qa.sh lint');
+    expect(lefthook).toContain('verificar-secretos.sh');
+
+    const ci = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/qa-11x-pr.yml'), 'utf8');
+    expect(ci).toContain('contents: read');
+    expect(ci).toContain('bash -n scripts/*.sh');
+    expect(ci).not.toContain('npm publish');
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
+      files: string[];
+    };
+    expect(pkg.files).toContain('dist');
+    expect(pkg.files).toContain('assets/SKILL.md');
+    expect(pkg.files).toContain('schemas/dockerhub-endpoints-v2.json');
+
+    const pubScript = fs.readFileSync(path.join(REPO_ROOT, 'scripts/publicar-mcp.sh'), 'utf8');
+    expect(pubScript).not.toContain('source "${REPO_ROOT}/.env"');
+    expect(pubScript).not.toContain('--no-git-checks');
+    expect(pubScript).toContain('load_env_file_safe');
+  });
+});

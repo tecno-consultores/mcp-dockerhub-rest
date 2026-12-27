@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Tecno Consultores
 # Rule-Zero non-root Docker sovereign publisher for @sinfallas/mcp-dockerhub-rest.
-# Enforces Guards G1 (CHANGELOG Unreleased), G2 (pnpm pack + smoke), G4 (secret scan),
-# SemVer manifest parity, npmjs.org publishing, and Official MCP Registry publishing.
+# Enforces Guards G1 (CHANGELOG Unreleased), G2 (pnpm pack + symlink smoke), G4 (secret scan),
+# clean main-branch check, SemVer manifest parity, npmjs.org publishing, and Official MCP Registry publishing.
 
 LC_ALL=C
 set -euo pipefail
@@ -14,7 +14,7 @@ if [[ "${EUID}" -eq 0 ]] && [ ! -f /.dockerenv ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="${MCP_DOCKERHUB_REPO_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 NODE_IMAGE="sinfallas/base-node-ionic:26@sha256:6f47c02a88b79e8123ee461b2098fedc553ab253df81e13f9bb9a21e5a6b2a77"
 MCP_PUBLISHER_VERSION="v1.8.16"
 MCP_PUBLISHER_SHA256_AMD64="6e2f799550cf843c6fd3350498d56cc49be3dc0af1e6237eb0e6435c7a9d5c05"
@@ -22,12 +22,38 @@ MCP_PUBLISHER_SHA256_ARM64="5a967e51a24389b496f65e02fc9ce6bb187763c1de59e37a8f30
 QA_UID="$(id -u)"
 QA_GID="$(id -g)"
 
-if [[ -f "${REPO_ROOT}/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "${REPO_ROOT}/.env"
-  set +a
-fi
+load_env_file_safe() {
+  local env_file="$1"
+  [ -f "${env_file}" ] || return 0
+  if [ -L "${env_file}" ]; then
+    echo "ERROR: Refusing to read symlinked .env file '${env_file}'." >&2
+    exit 6
+  fi
+  local mode_oct
+  mode_oct="$(stat -c '%a' "${env_file}" 2>/dev/null || stat -f '%Lp' "${env_file}" 2>/dev/null || echo "")"
+  if [ -n "${mode_oct}" ] && [ $((8#${mode_oct} & 8#077)) -ne 0 ]; then
+    echo "ERROR: .env file '${env_file}' has unsafe permissions ${mode_oct}; chmod 0600 required." >&2
+    exit 6
+  fi
+  local line key val
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line%$'\r'}"
+    case "${line}" in
+      "" | \#*) continue ;;
+    esac
+    if [[ "${line}" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]]; then
+      key="${BASH_REMATCH[1]}"
+      val="${BASH_REMATCH[2]}"
+      val="${val%\"}"
+      val="${val#\"}"
+      val="${val%\'}"
+      val="${val#\'}"
+      if [ -z "${!key:-}" ]; then
+        export "${key}=${val}"
+      fi
+    fi
+  done < "${env_file}"
+}
 
 DRY_RUN=false
 PUBLISH_REGISTRY=false
@@ -48,6 +74,25 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+load_env_file_safe "${REPO_ROOT}/.env"
+
+verify_clean_main_for_publish() {
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    return 0
+  fi
+  local branch dirty
+  branch="$(git -C "${REPO_ROOT}" rev-parse --abbrev-ref HEAD)"
+  if [[ "${branch}" != "main" ]]; then
+    echo "ERROR: Live publishing requires branch 'main' (current: '${branch}')." >&2
+    exit 6
+  fi
+  dirty="$(git -C "${REPO_ROOT}" status --porcelain)"
+  if [[ -n "${dirty}" ]]; then
+    echo "ERROR: Working tree is dirty. Commit certified changes before live publish." >&2
+    exit 6
+  fi
+}
 
 verify_guard_g1_changelog() {
   for chlog in "${REPO_ROOT}/CHANGELOG.md" "${REPO_ROOT}/CHANGELOG.es.md"; do
@@ -70,6 +115,7 @@ verify_manifest_parity() {
       const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
       const srv = JSON.parse(fs.readFileSync("server.json", "utf8"));
       const calm = JSON.parse(fs.readFileSync("architecture/mcp-dockerhub-rest.calm.json", "utf8"));
+      const catalog = JSON.parse(fs.readFileSync("schemas/dockerhub-endpoints-v2.json", "utf8"));
       const cliVer = execFileSync(process.execPath, ["dist/cli.js", "--version"], { encoding: "utf8" }).trim();
       if (typeof srv.description !== "string" || srv.description.length > 100) {
         console.error(`server.json description exceeds 100 chars (${String(srv.description).length})`);
@@ -81,6 +127,7 @@ verify_manifest_parity() {
         ["server.json packages[0].identifier", srv.packages?.[0]?.identifier, pkg.name],
         ["server.json packages[0].version", srv.packages?.[0]?.version, pkg.version],
         ["calm version", calm.metadata?.[0]?.["qa-11x"]?.version, pkg.version],
+        ["endpoints catalog version", catalog.version, pkg.version],
         ["dist/cli.js --version", cliVer, pkg.version],
       ];
       for (const [label, actual, expected] of checks) {
@@ -103,6 +150,7 @@ publish_npm() {
     exit 4
   fi
   docker run --rm --restart=no \
+    --memory=4g --cpus=2.0 --pids-limit=512 \
     --security-opt=no-new-privileges:true --cap-drop=ALL \
     -u "${QA_UID}:${QA_GID}" \
     -e HOME=/tmp -e NPM_CONFIG_CACHE=/tmp/.npm -e PNPM_HOME=/tmp/.pnpm \
@@ -116,7 +164,7 @@ publish_npm() {
       chmod 600 /tmp/.npmrc
       export NPM_CONFIG_USERCONFIG=/tmp/.npmrc
       export npm_config_userconfig=/tmp/.npmrc
-      pnpm publish --access public --no-git-checks --ignore-scripts
+      pnpm publish --access public --ignore-scripts
     '
 }
 
@@ -146,6 +194,7 @@ publish_mcp_registry() {
     exit 4
   fi
   docker run --rm --restart=no \
+    --memory=2g --cpus=2.0 --pids-limit=256 \
     --security-opt=no-new-privileges:true --cap-drop=ALL \
     -u "${QA_UID}:${QA_GID}" \
     -e HOME=/tmp -e MCP_PUB_URL="${url}" -e MCP_PUB_SHA="${sha}" \
@@ -154,6 +203,7 @@ publish_mcp_registry() {
     sh -c 'set -eu; set +x; umask 077; curl -fsSL "$MCP_PUB_URL" -o /tmp/m.tgz; printf "%s  /tmp/m.tgz\n" "$MCP_PUB_SHA" | sha256sum -c - >/dev/null; tar -xzf /tmp/m.tgz -C /tmp mcp-publisher; /tmp/mcp-publisher validate /app/server.json; if [ "$MCP_MODE" = publish ]; then /tmp/mcp-publisher login github --token "$MCP_GITHUB_TOKEN" && /tmp/mcp-publisher publish /app/server.json; fi'
 }
 
+verify_clean_main_for_publish
 verify_guard_g1_changelog
 bash "${REPO_ROOT}/scripts/verificar-secretos.sh"
 "${REPO_ROOT}/scripts/qa.sh" build

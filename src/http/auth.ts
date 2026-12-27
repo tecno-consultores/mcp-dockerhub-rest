@@ -4,7 +4,7 @@
 import * as crypto from 'node:crypto';
 import * as yaml from 'yaml';
 import { configError, DockerHubError } from '../security/errors.js';
-import { readSecureFileUtf8 } from '../security/fileGuard.js';
+import { assertNoCleartextSecrets, readSecureFileUtf8 } from '../security/fileGuard.js';
 
 const MIN_TOKEN_BYTES = 32;
 const ALLOWED_JWT_ALGS = new Set(['ES256', 'RS256']);
@@ -40,7 +40,7 @@ interface RawRbacEntry {
 }
 
 interface RawRbacFile {
-  readonly principals?: readonly RawRbacEntry[];
+  readonly principals?: readonly unknown[];
 }
 
 interface ParsedJwt {
@@ -48,6 +48,7 @@ interface ParsedJwt {
   readonly payload: {
     readonly sub?: string;
     readonly exp?: number;
+    readonly nbf?: number;
     readonly iss?: string;
     readonly aud?: string | readonly string[];
     readonly scope?: string;
@@ -76,7 +77,15 @@ function requireNonEmpty(val: string | undefined, message: string): string {
   return trimmed;
 }
 
-function parseRbacPrincipal(raw: RawRbacEntry, env: NodeJS.ProcessEnv): RbacPrincipalRecord {
+function assertRbacEntryObject(raw: unknown): RawRbacEntry {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw configError('RBAC principal entry must be a YAML/JSON object.');
+  }
+  return raw;
+}
+
+function parseRbacPrincipal(rawItem: unknown, env: NodeJS.ProcessEnv): RbacPrincipalRecord {
+  const raw = assertRbacEntryObject(rawItem);
   const id = requireNonEmpty(raw.id, 'RBAC principal entry must define "id" and "token_env".');
   const envName = requireNonEmpty(
     raw.token_env,
@@ -86,15 +95,23 @@ function parseRbacPrincipal(raw: RawRbacEntry, env: NodeJS.ProcessEnv): RbacPrin
   return { id, token, scopes: new Set(raw.scopes ?? ['dockerhub:read']) };
 }
 
+function parseRbacYaml(content: string): RawRbacFile | null {
+  try {
+    return yaml.parse(content) as RawRbacFile | null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw configError(`Invalid RBAC YAML syntax: ${msg}`);
+  }
+}
+
 function loadRbacPrincipals(
   filePath: string,
   env: NodeJS.ProcessEnv
 ): readonly RbacPrincipalRecord[] {
   const content = readSecureFileUtf8(filePath, { requireMode0600: true });
-  const parsed = yaml.parse(content) as RawRbacFile | null;
-  const list: readonly RawRbacEntry[] = Array.isArray(parsed?.principals)
-    ? (parsed.principals as readonly RawRbacEntry[])
-    : [];
+  const parsed = parseRbacYaml(content);
+  assertNoCleartextSecrets(parsed, 'rbac');
+  const list = Array.isArray(parsed?.principals) ? parsed.principals : [];
   if (list.length === 0) {
     throw configError('RBAC YAML must define at least one principal under "principals".');
   }
@@ -137,12 +154,16 @@ function verifyJwtSignature(
   sigB64: string,
   key: crypto.KeyObject
 ): boolean {
-  const sig = Buffer.from(sigB64, 'base64url');
-  const data = Buffer.from(signingInput, 'utf8');
-  if (alg === 'ES256') {
-    return crypto.verify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, sig);
+  try {
+    const sig = Buffer.from(sigB64, 'base64url');
+    const data = Buffer.from(signingInput, 'utf8');
+    if (alg === 'ES256') {
+      return crypto.verify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, sig);
+    }
+    return crypto.verify('sha256', data, key, sig);
+  } catch {
+    return false;
   }
-  return crypto.verify('sha256', data, key, sig);
 }
 
 function matchesAudience(
@@ -152,6 +173,13 @@ function matchesAudience(
   if (!expected) return true;
   if (typeof actual === 'string') return actual === expected;
   return Array.isArray(actual) && actual.includes(expected);
+}
+
+function isWithinJwtTimeWindow(payload: ParsedJwt['payload'], nowMs: number): boolean {
+  if (typeof payload.exp !== 'number' || payload.exp * 1000 <= nowMs) return false;
+  return (
+    payload.nbf === undefined || (typeof payload.nbf === 'number' && payload.nbf * 1000 <= nowMs)
+  );
 }
 
 function extractJwtScopes(payload: ParsedJwt['payload']): Set<string> {
@@ -259,7 +287,7 @@ export class HttpAuthenticator {
   }
 
   private validateJwtClaims(payload: ParsedJwt['payload']): boolean {
-    if (typeof payload.exp !== 'number' || payload.exp * 1000 <= this.nowMs()) return false;
+    if (!isWithinJwtTimeWindow(payload, this.nowMs())) return false;
     if (this.jwtIssuer && payload.iss !== this.jwtIssuer) return false;
     return matchesAudience(payload.aud, this.jwtAudience);
   }

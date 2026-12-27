@@ -2,24 +2,12 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import * as yaml from 'yaml';
-import { configError, securityError } from '../security/errors.js';
-import { readSecureFileUtf8 } from '../security/fileGuard.js';
+import { configError } from '../security/errors.js';
+import { assertNoCleartextSecrets, readSecureFileUtf8 } from '../security/fileGuard.js';
 import { validateNamespace } from '../security/validators.js';
 import { definedFields } from '../utils/compact.js';
 import { loadEnvSettings, parseAccountType, type AccountType, type EnvSettings } from './env.js';
 import type { ToolsetProfile } from './profiles.js';
-
-const FORBIDDEN_CLEARTEXT_KEYS = new Set<string>([
-  'token',
-  'pat',
-  'oat',
-  'password',
-  'secret',
-  'access_token',
-  'refresh_token',
-  'private_key',
-  'passphrase',
-]);
 
 export interface AccountConfig {
   readonly id: string;
@@ -44,14 +32,16 @@ export interface RuntimeConfig {
   readonly offline: boolean;
   readonly protectedRepos: readonly string[];
   readonly planSigningSecret?: string;
+  readonly planJournalFile?: string;
+  readonly dataDir?: string;
   readonly auditLogFile?: string;
   readonly requestTimeoutMs: number;
 }
 
 interface RawInventoryFile {
-  readonly version?: number;
+  readonly version?: unknown;
   readonly default_account?: string;
-  readonly accounts?: Record<string, RawAccountEntry>;
+  readonly accounts?: Record<string, unknown>;
 }
 
 interface RawAccountEntry {
@@ -60,30 +50,8 @@ interface RawAccountEntry {
   readonly account_type?: string;
   readonly default_namespace?: string;
   readonly allow_writes?: boolean;
-  readonly protected_repos?: readonly string[];
+  readonly protected_repos?: unknown;
   readonly token_uuid_env?: string;
-}
-
-function assertObjectCleartextFree(obj: Record<string, unknown>, pathLabel: string): void {
-  for (const [key, val] of Object.entries(obj)) {
-    if (FORBIDDEN_CLEARTEXT_KEYS.has(key.toLowerCase())) {
-      throw securityError(
-        'SECRET_IN_CLEARTEXT',
-        `Cleartext secret field "${key}" is forbidden at ${pathLabel}; use *_env references only.`
-      );
-    }
-    assertNoCleartextSecrets(val, `${pathLabel}.${key}`);
-  }
-}
-
-function assertNoCleartextSecrets(node: unknown, pathLabel: string): void {
-  if (Array.isArray(node)) {
-    node.forEach((item, idx) => assertNoCleartextSecrets(item, `${pathLabel}[${String(idx)}]`));
-    return;
-  }
-  if (typeof node === 'object' && node !== null) {
-    assertObjectCleartextFree(node as Record<string, unknown>, pathLabel);
-  }
 }
 
 function readRequiredEnv(env: NodeJS.ProcessEnv, envName: string, accountId: string): string {
@@ -124,18 +92,30 @@ function resolveOptionalUuid(entry: RawAccountEntry, env: NodeJS.ProcessEnv): st
   return val || undefined;
 }
 
-function buildAccountFromRaw(
-  id: string,
-  entry: RawAccountEntry,
-  env: NodeJS.ProcessEnv
-): AccountConfig {
+function parseProtectedReposField(raw: unknown, accountId: string): readonly string[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== 'string')) {
+    throw configError(`Account "${accountId}" protected_repos must be a string array.`);
+  }
+  return raw as readonly string[];
+}
+
+function assertAccountEntryObject(raw: unknown, id: string): RawAccountEntry {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw configError(`Inventory account "${id}" must be a YAML/JSON object.`);
+  }
+  return raw;
+}
+
+function buildAccountFromRaw(id: string, rawEntry: unknown, env: NodeJS.ProcessEnv): AccountConfig {
+  const entry = assertAccountEntryObject(rawEntry, id);
   const accountType = parseAccountType(entry.account_type);
   const tokenInfo = resolveAccountToken(id, entry, accountType, env);
   return {
     id,
     accountType,
     allowWrites: entry.allow_writes === true,
-    protectedRepos: entry.protected_repos ?? [],
+    protectedRepos: parseProtectedReposField(entry.protected_repos, id),
     ...tokenInfo,
     ...definedFields({
       username: entry.username?.trim() || undefined,
@@ -145,13 +125,35 @@ function buildAccountFromRaw(
   };
 }
 
-function parseInventoryContent(rawText: string): RawInventoryFile {
-  const parsed: unknown = yaml.parse(rawText);
+function parseYamlSafe(rawText: string): unknown {
+  try {
+    return yaml.parse(rawText);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw configError(`Invalid inventory YAML/JSON syntax: ${msg}`);
+  }
+}
+
+function assertInventoryObject(parsed: unknown): RawInventoryFile {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw configError('Inventory file must contain a YAML/JSON object.');
   }
-  assertNoCleartextSecrets(parsed, 'inventory');
   return parsed;
+}
+
+function assertInventoryVersion(version: unknown): void {
+  if (version !== undefined && version !== 1) {
+    throw configError(
+      `Unsupported inventory schema version "${JSON.stringify(version)}". Expected 1.`
+    );
+  }
+}
+
+function parseInventoryContent(rawText: string): RawInventoryFile {
+  const file = assertInventoryObject(parseYamlSafe(rawText));
+  assertInventoryVersion(file.version);
+  assertNoCleartextSecrets(file, 'inventory');
+  return file;
 }
 
 function resolveDefaultAccountId(
@@ -184,7 +186,19 @@ function loadInventoryAccounts(
   return { accounts, defaultAccountId: resolveDefaultAccountId(parsed, accounts) };
 }
 
+function assertConsistentSingleCredentials(settings: EnvSettings): void {
+  if (settings.accountType === 'anonymous') return;
+  const hasUser = Boolean(settings.username);
+  const hasToken = Boolean(settings.token);
+  if (hasUser !== hasToken) {
+    throw configError(
+      'Partial Docker Hub credentials detected: set both DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, or omit both for anonymous mode.'
+    );
+  }
+}
+
 function isAnonymousSingle(settings: EnvSettings): boolean {
+  assertConsistentSingleCredentials(settings);
   return !settings.username || !settings.token || settings.accountType === 'anonymous';
 }
 
@@ -235,6 +249,8 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     requestTimeoutMs: settings.requestTimeoutMs,
     ...definedFields({
       planSigningSecret: settings.planSigningSecret,
+      planJournalFile: settings.planJournalFile,
+      dataDir: settings.dataDir,
       auditLogFile: settings.auditLogFile,
     }),
   };

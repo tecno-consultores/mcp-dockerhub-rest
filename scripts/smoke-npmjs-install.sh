@@ -3,9 +3,10 @@
 # Copyright (C) 2026 Tecno Consultores
 #
 # Clean-room Rule Zero Docker smoke test for @sinfallas/mcp-dockerhub-rest.
-# Verifies end-user npmjs install (or offline tarball via SMOKE_LOCAL_TGZ=<path>),
+# Verifies end-user npmjs install via real symlink bin (or offline tarball via SMOKE_LOCAL_TGZ=<path>),
 # CLI flags (--version, --help, doctor --offline --json, mcp-config, install-skill --dry-run),
-# zero leaked secrets, and live MCP stdio handshake across sre-ro (19 tools) and full (36 tools).
+# zero leaked secrets, live MCP stdio handshake (sre-ro 19 & full 36 tools),
+# and live Stateless Streamable HTTP (/healthz, POST /mcp, /metrics, SIGTERM).
 
 LC_ALL=C
 set -euo pipefail
@@ -50,48 +51,49 @@ const pkg = `@sinfallas/mcp-dockerhub-rest@${process.env.PKG_TAG || "latest"}`;
 const dummySecret = "dckr_" + "pat_" + "SmokeDummySecret0123456789";
 
 let cliBin = "";
-let cliPrefixArgs = [];
 let tempStageDir = "";
+
+function verifyPackageContents(pkgDir) {
+  for (const required of ["dist/cli.js", "dist/index.js", "assets/SKILL.md", "schemas/dockerhub-endpoints-v2.json", "README.md"]) {
+    if (!fs.existsSync(path.join(pkgDir, required))) {
+      throw new Error(`Package missing required file: ${required}`);
+    }
+  }
+  for (const forbidden of ["specs", "tests", ".env"]) {
+    if (fs.existsSync(path.join(pkgDir, forbidden))) {
+      throw new Error(`Package contains forbidden path: ${forbidden}`);
+    }
+  }
+}
 
 if (localTgz) {
   tempStageDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-dh-smoke-tgz-"));
   execFileSync("tar", ["-xzf", localTgz, "-C", tempStageDir], { stdio: "ignore" });
   const extractedPkgDir = path.join(tempStageDir, "package");
-  for (const forbidden of ["specs", "tests", ".env"]) {
-    if (fs.existsSync(path.join(extractedPkgDir, forbidden))) {
-      throw new Error(`Tarball contains forbidden path: ${forbidden}`);
-    }
-  }
+  verifyPackageContents(extractedPkgDir);
   if (localNodeModules && !fs.existsSync(path.join(extractedPkgDir, "node_modules"))) {
     fs.symlinkSync(localNodeModules, path.join(extractedPkgDir, "node_modules"));
   }
-  cliBin = process.execPath;
-  cliPrefixArgs = [path.join(extractedPkgDir, "dist", "cli.js")];
+  const binDir = path.join(tempStageDir, "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  cliBin = path.join(binDir, "mcp-dockerhub-rest");
+  fs.symlinkSync(path.join(extractedPkgDir, "dist", "cli.js"), cliBin);
 } else {
   tempStageDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-dh-smoke-npm-"));
   fs.writeFileSync(path.join(tempStageDir, "package.json"), JSON.stringify({ name: "smoke-runner", private: true }));
-  execFileSync("pnpm", ["add", "--ignore-scripts", pkg], {
+  execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", pkg], {
     cwd: tempStageDir,
     stdio: "pipe",
     timeout: 120_000,
-    env: {
-      ...process.env,
-      pnpm_config_store_dir: "/tmp/.pnpm-store",
-      pnpm_config_manage_package_manager_versions: "false",
-    },
+    env: { ...process.env, HOME: "/tmp", NPM_CONFIG_CACHE: "/tmp/.npm" },
   });
   const installedPkgDir = path.join(tempStageDir, "node_modules", "@sinfallas", "mcp-dockerhub-rest");
-  for (const forbidden of ["specs", "tests", ".env"]) {
-    if (fs.existsSync(path.join(installedPkgDir, forbidden))) {
-      throw new Error(`Published npm package contains forbidden path: ${forbidden}`);
-    }
-  }
+  verifyPackageContents(installedPkgDir);
   cliBin = path.join(tempStageDir, "node_modules", ".bin", "mcp-dockerhub-rest");
-  cliPrefixArgs = [];
 }
 
 function runCli(args, envExtra = {}) {
-  return execFileSync(cliBin, [...cliPrefixArgs, ...args], {
+  return execFileSync(cliBin, args, {
     encoding: "utf8",
     timeout: 60_000,
     env: { ...process.env, ...envExtra },
@@ -108,7 +110,7 @@ function checkStdioMode(label, profile, expectedTools) {
       DOCKERHUB_PROFILE: profile,
       DOCKERHUB_OFFLINE: "true",
     };
-    const child = spawn(cliBin, [...cliPrefixArgs, "serve", "--stdio"], {
+    const child = spawn(cliBin, ["serve", "--stdio"], {
       env,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -176,17 +178,64 @@ function checkStdioMode(label, profile, expectedTools) {
   });
 }
 
+async function checkHttpMode() {
+  const token = "smoke-http-bearer-token-0123456789abcdef";
+  const child = spawn(cliBin, ["serve", "--transport=http", "--host", "127.0.0.1", "--port", "0"], {
+    env: { ...process.env, DOCKERHUB_OFFLINE: "true", MCP_HTTP_TOKEN: token },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    const baseUrl = await new Promise((resolve, reject) => {
+      let stderrBuf = "";
+      const timer = setTimeout(() => reject(new Error(`HTTP startup timeout: ${stderrBuf}`)), 15_000);
+      child.stderr.on("data", (c) => {
+        stderrBuf += c.toString("utf8");
+        const m = /http:\/\/127\.0\.0\.1:(\d+)\/mcp/.exec(stderrBuf);
+        if (m && m[1]) {
+          clearTimeout(timer);
+          resolve(`http://127.0.0.1:${m[1]}`);
+        }
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`HTTP exited early (${code}): ${stderrBuf}`));
+      });
+    });
+    const health = await fetch(`${baseUrl}/healthz`, { headers: { authorization: `Bearer ${token}` } });
+    if (health.status !== 200) throw new Error(`HTTP /healthz returned ${health.status}`);
+    const mcp = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hub_whoami", arguments: {} } }),
+    });
+    if (mcp.status !== 200) throw new Error(`HTTP /mcp returned ${mcp.status}`);
+    const metrics = await fetch(`${baseUrl}/metrics`, { headers: { authorization: `Bearer ${token}` } });
+    if (metrics.status !== 200) throw new Error(`HTTP /metrics returned ${metrics.status}`);
+    const exitCode = await new Promise((resolve) => {
+      child.once("exit", (code) => resolve(code));
+      child.kill("SIGTERM");
+    });
+    if (exitCode !== 0) throw new Error(`HTTP server did not exit cleanly on SIGTERM (code=${exitCode})`);
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+}
+
 (async () => {
   try {
     const version = runCli(["--version"]).trim();
     if (!/^\d+\.\d+\.\d+/.test(version)) throw new Error(`Unexpected --version: ${version}`);
-    console.log("PASS --version:", version);
+    console.log("PASS --version (via symlink):", version);
 
     const help = runCli(["--help"]);
-    for (const cmd of ["serve", "doctor", "init-inventory", "install-skill", "mcp-config", "export-compliance", "repo", "tag", "prune", "audit", "upgrade", "completion"]) {
+    for (const cmd of ["serve", "doctor", "init-inventory", "install-skill", "mcp-config", "export-compliance", "repo", "tag", "prune", "plan", "audit", "upgrade", "completion"]) {
       if (!help.includes(cmd)) throw new Error(`--help missing subcommand: ${cmd}`);
     }
-    console.log("PASS --help all 12 subcommands present");
+    console.log("PASS --help all subcommands present");
 
     const doc = JSON.parse(runCli(["doctor", "--offline", "--json"]));
     if (!doc.ok || doc.offline !== true) throw new Error(`doctor failed: ${JSON.stringify(doc)}`);
@@ -205,6 +254,9 @@ function checkStdioMode(label, profile, expectedTools) {
 
     const full = await checkStdioMode("stdio-full", "full", 36);
     console.log("PASS stdio full:", JSON.stringify(full));
+
+    await checkHttpMode();
+    console.log("PASS streamable http (/healthz, /mcp, /metrics, SIGTERM)");
 
     console.log("✅ CLEAN-ROOM NPMJS SMOKE TEST PASSED");
   } finally {
@@ -235,6 +287,7 @@ else
 fi
 
 docker run --rm --restart=no \
+  --memory=2g --cpus=2.0 --pids-limit=256 \
   --security-opt=no-new-privileges:true --cap-drop=ALL \
   -u "${QA_UID}:${QA_GID}" \
   -e HOME=/tmp \

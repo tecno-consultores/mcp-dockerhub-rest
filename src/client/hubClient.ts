@@ -64,6 +64,7 @@ interface HubPagePayload<T> {
   readonly count?: number;
   readonly next?: string | null;
   readonly results?: readonly T[];
+  readonly logs?: readonly T[];
 }
 
 const defaultSleep: SleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -137,7 +138,14 @@ function mapHttpError(
 
 function parseJsonBody<T>(res: SafeFetchResult): T {
   if (res.status === 204 || res.bodyText.trim() === '') return undefined as T;
-  return JSON.parse(res.bodyText) as T;
+  try {
+    return JSON.parse(res.bodyText) as T;
+  } catch {
+    throw new DockerHubError(
+      `Docker Hub returned non-JSON response body: ${redactString(res.bodyText.slice(0, 120))}`,
+      { code: 'API_ERROR', exitCode: 1, httpStatus: res.status }
+    );
+  }
 }
 
 function resolveLimit(rawLimit: number | undefined): number {
@@ -176,6 +184,11 @@ function initCircuitAndLimiter(deps: HubClientDeps, nowMs: () => number) {
   };
 }
 
+function isCircuitTrippingError(err: unknown): boolean {
+  if (!(err instanceof DockerHubError)) return false;
+  return err.code === 'NETWORK_ERROR' || (err.httpStatus !== undefined && err.httpStatus >= 500);
+}
+
 export class HubClient {
   readonly account: AccountConfig;
   readonly circuitBreaker: CircuitBreaker;
@@ -194,6 +207,10 @@ export class HubClient {
     this.circuitBreaker = resilient.circuitBreaker;
     this.rateLimiter = resilient.rateLimiter;
     this.auth = new HubAuthManager(account, deps);
+  }
+
+  getActiveTokenUuid(): string | undefined {
+    return this.auth.getActiveTokenUuid();
   }
 
   async get<T>(endpointPath: string, options: HubRequestOptions = {}): Promise<T> {
@@ -264,7 +281,7 @@ export class HubClient {
     payload: HubPagePayload<T>,
     limit: number
   ): boolean {
-    const rows = payload.results ?? [];
+    const rows = payload.results ?? payload.logs ?? [];
     state.totalCount = payload.count ?? state.items.length + rows.length;
     state.items.push(...rows.slice(0, limit - state.items.length));
     state.hasMore = Boolean(payload.next) && rows.length > 0;
@@ -315,32 +332,26 @@ export class HubClient {
     endpointPath: string,
     options: HubRequestOptions
   ): Promise<SafeFetchResult> {
-    const headers = await this.buildHeaders(options);
-    const url = buildUrlWithQuery(
-      this.deps.baseUrl ?? HUB_API_BASE_URL,
-      endpointPath,
-      options.query
-    );
-    const init: RequestInit = {
-      method,
-      headers,
-      ...definedFields({
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      }),
-    };
     try {
+      const headers = await this.buildHeaders(options);
+      const url = buildUrlWithQuery(
+        this.deps.baseUrl ?? HUB_API_BASE_URL,
+        endpointPath,
+        options.query
+      );
+      const init: RequestInit = {
+        method,
+        headers,
+        ...definedFields({
+          body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        }),
+      };
       const res = await safeFetch(url, init, this.buildGuardOptions());
       this.rateLimiter.recordHubHeaders(res.headers);
       return res;
     } catch (err) {
-      this.recordTransportFailure(err);
+      if (isCircuitTrippingError(err)) this.circuitBreaker.recordFailure();
       throw err;
-    }
-  }
-
-  private recordTransportFailure(err: unknown): void {
-    if (err instanceof DockerHubError && err.code === 'NETWORK_ERROR') {
-      this.circuitBreaker.recordFailure();
     }
   }
 

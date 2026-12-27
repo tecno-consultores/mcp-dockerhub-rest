@@ -91,11 +91,15 @@ describe('Wave 1 Config, Profiles & Split-Credential Inventory (REQ-001, REQ-002
       DOCKERHUB_PROTECTED_REPOS: 'acme/prod-*',
       DOCKERHUB_PLAN_SIGNING_SECRET: 'dummy-signing-secret-0123456789abcdef',
       DOCKERHUB_AUDIT_LOG_FILE: path.join(tmpDir, 'audit.ndjson'),
+      DOCKERHUB_DATA_DIR: tmpDir,
+      DOCKERHUB_PLAN_JOURNAL_FILE: path.join(tmpDir, 'journal.json'),
       DOCKERHUB_TIMEOUT_MS: '5000',
       DOCKERHUB_TOKEN_UUID: '11111111-1111-4111-8111-111111111111',
     });
     expect(singleCfg.defaultAccountId).toBe('default');
     expect(singleCfg.allowWrites).toBe(true);
+    expect(singleCfg.dataDir).toBe(tmpDir);
+    expect(singleCfg.planJournalFile).toBe(path.join(tmpDir, 'journal.json'));
     expect(singleCfg.accounts.get('default')?.allowWrites).toBe(false);
     expect(singleCfg.accounts.get('default')?.defaultNamespace).toBe('acme-ns');
     expect(singleCfg.accounts.get('default')?.tokenUuid).toBe(
@@ -103,9 +107,18 @@ describe('Wave 1 Config, Profiles & Split-Credential Inventory (REQ-001, REQ-002
     );
     expect(singleCfg.requestTimeoutMs).toBe(5000);
 
-    // Invalid timeout rejected
+    // Invalid timeouts (out-of-range or trailing suffix) and partial single-account creds rejected
     expect(() => loadEnvSettings({ DOCKERHUB_TIMEOUT_MS: '999999' })).toThrowError(
       /DOCKERHUB_TIMEOUT_MS/
+    );
+    expect(() => loadEnvSettings({ DOCKERHUB_TIMEOUT_MS: '5000ms' })).toThrowError(
+      /DOCKERHUB_TIMEOUT_MS/
+    );
+    expect(() => loadRuntimeConfig({ DOCKERHUB_USERNAME: 'acme' })).toThrowError(
+      /Partial Docker Hub credentials/
+    );
+    expect(() => loadRuntimeConfig({ DOCKERHUB_TOKEN: 'fake_only_tok' })).toThrowError(
+      /Partial Docker Hub credentials/
     );
   });
 
@@ -190,6 +203,33 @@ describe('Wave 1 Config, Profiles & Split-Credential Inventory (REQ-001, REQ-002
     writeAtomicFile0600(nonObject, '- a\n- b\n');
     expect(() => loadRuntimeConfig({ DOCKERHUB_INVENTORY_FILE: nonObject })).toThrowError(
       /YAML\/JSON object/
+    );
+
+    const badVer = path.join(tmpDir, 'bad-ver.yaml');
+    writeAtomicFile0600(badVer, 'version: 2\naccounts:\n  pub:\n    account_type: anonymous\n');
+    expect(() => loadRuntimeConfig({ DOCKERHUB_INVENTORY_FILE: badVer })).toThrowError(
+      /schema version/
+    );
+
+    const badYaml = path.join(tmpDir, 'bad-yaml.yaml');
+    writeAtomicFile0600(badYaml, 'accounts:\n  a: [unterminated\n');
+    expect(() => loadRuntimeConfig({ DOCKERHUB_INVENTORY_FILE: badYaml })).toThrowError(
+      /YAML\/JSON syntax/
+    );
+
+    const badEntry = path.join(tmpDir, 'bad-entry.yaml');
+    writeAtomicFile0600(badEntry, 'accounts:\n  a: null\n');
+    expect(() => loadRuntimeConfig({ DOCKERHUB_INVENTORY_FILE: badEntry })).toThrowError(
+      /YAML\/JSON object/
+    );
+
+    const badProt = path.join(tmpDir, 'bad-prot.yaml');
+    writeAtomicFile0600(
+      badProt,
+      'accounts:\n  pub:\n    account_type: anonymous\n    protected_repos: "not-array"\n'
+    );
+    expect(() => loadRuntimeConfig({ DOCKERHUB_INVENTORY_FILE: badProt })).toThrowError(
+      /string array/
     );
 
     // Optional defaults in inventory (no default_account, no default_namespace, unset token_uuid_env) & single-account fallback

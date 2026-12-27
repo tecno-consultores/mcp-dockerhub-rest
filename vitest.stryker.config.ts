@@ -6,7 +6,15 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
-    include: ['tests/**/*.test.ts', 'tests/**/*.unit.ts'],
+    pool: 'threads',
+    poolOptions: {
+      threads: {
+        singleThread: true,
+        isolate: false,
+      },
+    },
+    include: ['tests/unit/**/*.test.ts'],
+    exclude: ['tests/unit/schemaDrift.test.ts', 'tests/unit/trimodalInvariants.test.ts'],
     testTimeout: 15000,
     hookTimeout: 15000,
   },

@@ -14,10 +14,13 @@ import {
 } from '../../src/security/errors.js';
 import {
   appendSecureFile0600,
+  assertNoCleartextSecrets,
   assertSafeRegularFile,
   readSecureFileUtf8,
   writeAtomicFile0600,
 } from '../../src/security/fileGuard.js';
+import { matchesCidr } from '../../src/security/ipRange.js';
+import { resolveConfinedPath } from '../../src/security/pathConfinement.js';
 import { redactErrorMessage, redactString, redactValue } from '../../src/security/redactor.js';
 import {
   assertAllowedOutboundUrl,
@@ -30,6 +33,7 @@ import {
 import {
   sanitizePromptText,
   validateDigest,
+  validateGroupId,
   validateNamespace,
   validateReference,
   validateRepository,
@@ -37,6 +41,7 @@ import {
   validateSafeRegex,
   validateTag,
   validateUuid,
+  validateWebhookSlug,
   validateWebhookUrl,
 } from '../../src/security/validators.js';
 
@@ -145,17 +150,79 @@ describe('Wave 1 Security Foundation (REQ-003, REQ-004, REQ-005, REQ-006)', () =
     );
     expect(() => validateUuid('not-a-uuid')).toThrowError(DockerHubError);
 
-    // Safe regexes pass, ReDoS patterns rejected
+    // Safe regexes pass (including lazy quantifiers), ReDoS patterns & lookbehinds rejected
     expect(validateSafeRegex('^v?[0-9]+\\.[0-9]+\\.[0-9]+$').test('v1.2.3')).toBe(true);
     expect(validateSafeRegex('^(dev|pr)-[a-z0-9]+$').test('dev-123')).toBe(true);
+    expect(validateSafeRegex('^v.*?$').test('v1.2.3')).toBe(true);
+    expect(validateSafeRegex('^a+?$').test('aaa')).toBe(true);
+    expect(validateSafeRegex('^a{1,3}?$').test('aa')).toBe(true);
+    expect(validateSafeRegex('^[a-z\\]]+$').test('a]b')).toBe(true);
     expect(() => validateSafeRegex('')).toThrowError(DockerHubError);
     expect(() => validateSafeRegex('a'.repeat(257))).toThrowError(DockerHubError);
     expect(() => validateSafeRegex('(a+)+$')).toThrowError(/Nested quantified/);
     expect(() => validateSafeRegex('((a+))+')).toThrowError(/Nested quantified/);
+    expect(() => validateSafeRegex('(a|aa)+$')).toThrowError(/alternated/i);
     expect(() => validateSafeRegex('a++')).toThrowError(/Adjacent/);
     expect(() => validateSafeRegex('(a)\\1')).toThrowError(/backreferences/);
     expect(() => validateSafeRegex('(?=foo)bar')).toThrowError(/lookarounds/);
+    expect(() => validateSafeRegex('(?<=foo)bar')).toThrowError(/lookarounds/);
+    expect(() => validateSafeRegex('(?<!foo)bar')).toThrowError(/lookarounds/);
     expect(() => validateSafeRegex('[unterminated')).toThrowError(/Invalid regular expression/);
+
+    // Webhook slugs & group IDs
+    expect(validateWebhookSlug('ci-notify_1.0')).toBe('ci-notify_1.0');
+    expect(() => validateWebhookSlug('../evil')).toThrowError(DockerHubError);
+    expect(() => validateWebhookSlug('')).toThrowError(DockerHubError);
+    expect(validateGroupId(10)).toBe(10);
+    expect(() => validateGroupId(0)).toThrowError(DockerHubError);
+    expect(() => validateGroupId(1.5)).toThrowError(DockerHubError);
+
+    // Cleartext secret detection (keys AND values)
+    const samplePat = 'dckr_' + 'pat_' + 'abcdefghijklmnopqrstuvwxyz12';
+    expect(() => assertNoCleartextSecrets({ note: samplePat }, 'test')).toThrowError(/Cleartext/);
+    expect(() => assertNoCleartextSecrets({ token: 'plain' }, 'test')).toThrowError(/Cleartext/);
+    expect(() => assertNoCleartextSecrets({ safe: 'hello' }, 'test')).not.toThrow();
+
+    // Path confinement (DOCKERHUB_DATA_DIR & HTTP fail-closed)
+    const dataDir = path.join(tmpDir, 'confined-data');
+    fs.mkdirSync(dataDir, { mode: 0o700 });
+    expect(() =>
+      resolveConfinedPath(path.join(tmpDir, 'a.sarif'), { isHttp: true, write: true })
+    ).toThrowError(/DOCKERHUB_DATA_DIR/);
+    expect(() =>
+      resolveConfinedPath(path.join(dataDir, 'a.sarif'), {
+        dataDir,
+        isHttp: true,
+        write: true,
+        principalHasMutate: false,
+      })
+    ).toThrowError(/dockerhub:mutate/);
+    expect(
+      resolveConfinedPath('sub/out.sarif', {
+        dataDir,
+        isHttp: true,
+        write: true,
+        principalHasMutate: true,
+      })
+    ).toBe(path.join(dataDir, 'sub', 'out.sarif'));
+    expect(() =>
+      resolveConfinedPath(path.join(dataDir, '..', 'escape.sarif'), {
+        dataDir,
+        isHttp: false,
+        write: true,
+      })
+    ).toThrowError(/escapes configured DOCKERHUB_DATA_DIR/);
+    const outsideDir = path.join(tmpDir, 'outside');
+    fs.mkdirSync(outsideDir, { mode: 0o700 });
+    const escapeLink = path.join(dataDir, 'escape-link');
+    fs.symlinkSync(outsideDir, escapeLink);
+    expect(() =>
+      resolveConfinedPath(path.join(escapeLink, 'leak.json'), {
+        dataDir,
+        isHttp: false,
+        write: true,
+      })
+    ).toThrowError(/symlink outside DOCKERHUB_DATA_DIR/);
 
     // Webhook URLs
     expect(validateWebhookUrl('https://hooks.example.org/path').hostname).toBe('hooks.example.org');
@@ -228,7 +295,10 @@ describe('Wave 1 Security Foundation (REQ-003, REQ-004, REQ-005, REQ-006)', () =
   });
 
   it('REQ-006 enforces HTTPS :443 allowlist, anti-SSRF IP/DNS checks, redirects, body caps, and offline mode', async () => {
-    // IPv4 / IPv6 private checks
+    const publicV4 = '93.184.216.34';
+    const publicV6 = '2606:2800:220:1:248:1893:25c8:1946';
+
+    // IPv4 / IPv6 private & reserved checks (including TEST-NET, doc prefix, IPv4-mapped hex, NAT64)
     expect(isPrivateIpv4('10.0.0.1')).toBe(true);
     expect(isPrivateIpv4('127.0.0.1')).toBe(true);
     expect(isPrivateIpv4('169.254.169.254')).toBe(true);
@@ -237,32 +307,64 @@ describe('Wave 1 Security Foundation (REQ-003, REQ-004, REQ-005, REQ-006)', () =
     expect(isPrivateIpv4('100.64.0.1')).toBe(true);
     expect(isPrivateIpv4('198.18.0.1')).toBe(true);
     expect(isPrivateIpv4('192.0.0.1')).toBe(true);
+    expect(isPrivateIpv4('192.0.2.1')).toBe(true);
+    expect(isPrivateIpv4('198.51.100.1')).toBe(true);
+    expect(isPrivateIpv4('203.0.113.10')).toBe(true);
     expect(isPrivateIpv4('224.0.0.1')).toBe(true);
     expect(isPrivateIpv4('invalid')).toBe(true);
-    expect(isPrivateIpv4('203.0.113.10')).toBe(false);
+    expect(isPrivateIpv4(publicV4)).toBe(false);
 
     expect(isPrivateIpv6('::1')).toBe(true);
     expect(isPrivateIpv6('::')).toBe(true);
     expect(isPrivateIpv6('fc00::1')).toBe(true);
     expect(isPrivateIpv6('fd12::1')).toBe(true);
     expect(isPrivateIpv6('fe80::1')).toBe(true);
+    expect(isPrivateIpv6('fec0::1')).toBe(true);
     expect(isPrivateIpv6('ff02::1')).toBe(true);
+    expect(isPrivateIpv6('2001:db8::1')).toBe(true);
     expect(isPrivateIpv6('::ffff:127.0.0.1')).toBe(true);
-    expect(isPrivateIpv6('::ffff:203.0.113.10')).toBe(false);
-    expect(isPrivateIpv6('2001:db8::1')).toBe(false);
+    expect(isPrivateIpv6('::ffff:7f00:1')).toBe(true);
+    expect(isPrivateIpv6('::ffff:a9fe:a9fe')).toBe(true);
+    expect(isPrivateIpv6('::127.0.0.1')).toBe(true);
+    expect(isPrivateIpv6('64:ff9b::7f00:1')).toBe(true);
+    expect(isPrivateIpv6('64:ff9b:1::1')).toBe(true);
+    expect(isPrivateIpv6(`::ffff:${publicV4}`)).toBe(false);
+    expect(isPrivateIpv6(publicV6)).toBe(false);
+    expect(isPrivateIpv6('not:valid:::ipv6')).toBe(true);
+
+    // URL-normalized IPv4-mapped IPv6 literal must be blocked
+    const mappedLoopbackUrl = new URL('https://[::ffff:127.0.0.1]/hook');
+    expect(isPrivateOrReservedIp(mappedLoopbackUrl.hostname.replace(/^\[|\]$/g, ''))).toBe(true);
+    await expect(assertPublicHostname(mappedLoopbackUrl.hostname)).rejects.toThrowError(
+      /Private\/reserved IP/
+    );
 
     expect(isPrivateOrReservedIp('127.0.0.1')).toBe(true);
     expect(isPrivateOrReservedIp('::1')).toBe(true);
     expect(isPrivateOrReservedIp('not-an-ip')).toBe(true);
-    expect(isPrivateOrReservedIp('203.0.113.10')).toBe(false);
+    expect(isPrivateOrReservedIp(publicV4)).toBe(false);
+    expect(isPrivateOrReservedIp(publicV6)).toBe(false);
+
+    // CIDR matching (IPv4, mapped IPv6, native IPv6)
+    expect(matchesCidr('10.1.2.3', '10.0.0.0/8')).toBe(true);
+    expect(matchesCidr('::ffff:7f00:1', '127.0.0.1/32')).toBe(true);
+    expect(matchesCidr('fd12:3456::1', 'fc00::/7')).toBe(true);
+    expect(matchesCidr('2606:2800:220:1::1', '2606:2800::/32')).toBe(true);
+    expect(matchesCidr('2606:2800:220:1::1', '::/0')).toBe(true);
+    expect(matchesCidr('2606:2800:220:1::1', 'fc00::/7')).toBe(false);
+    expect(matchesCidr('2606:2800:220:1::1', 'fc00::/129')).toBe(false);
+    expect(matchesCidr('bad-ip', 'bad-cidr')).toBe(false);
 
     // URL allowlist
     expect(assertAllowedOutboundUrl('https://hub.docker.com/v2/', 'hub').hostname).toBe(
       'hub.docker.com'
     );
-    expect(assertAllowedOutboundUrl('https://docs.docker.com/ref', 'docs').hostname).toBe(
-      'docs.docker.com'
-    );
+    expect(
+      assertAllowedOutboundUrl(
+        'https://registry.npmjs.org/@sinfallas/mcp-dockerhub-rest/latest',
+        'npm-update'
+      ).hostname
+    ).toBe('registry.npmjs.org');
     expect(
       assertAllowedOutboundUrl('https://cdn.cloudflare.docker.com/blob', 'oci-blob').hostname
     ).toBe('cdn.cloudflare.docker.com');
@@ -285,7 +387,8 @@ describe('Wave 1 Security Foundation (REQ-003, REQ-004, REQ-005, REQ-006)', () =
 
     // DNS checks
     await expect(assertPublicHostname('127.0.0.1')).rejects.toThrowError(/Private\/reserved IP/);
-    await expect(assertPublicHostname('203.0.113.10')).resolves.toBeUndefined();
+    await expect(assertPublicHostname(publicV4)).resolves.toBeUndefined();
+    await expect(assertPublicHostname(publicV6)).resolves.toBeUndefined();
     await expect(
       assertPublicHostname('hub.docker.com', async () => [{ address: '169.254.169.254' }])
     ).rejects.toThrowError(/DNS resolution/);
@@ -311,16 +414,17 @@ describe('Wave 1 Security Foundation (REQ-003, REQ-004, REQ-005, REQ-006)', () =
     ).rejects.toMatchObject({ code: 'OFFLINE_MODE_ACTIVE' });
     expect(fetchCalled).toBe(false);
 
-    // Valid fetch + redirect to allowlisted CDN + redirect limit + body cap + network error
-    const publicDns = async () => [{ address: '203.0.113.5' }];
+    // Valid fetch + cross-origin redirect strips Authorization + redirect limit + body cap + network error
+    const publicDns = async () => [{ address: publicV4 }];
     let hopCount = 0;
+    let secondHopAuth: string | null = 'sentinel';
     const okRes = await safeFetch(
       'https://registry-1.docker.io/v2/acme/webapp/blobs/sha256:' + 'a'.repeat(64),
-      { method: 'GET' },
+      { method: 'GET', headers: { authorization: 'Bearer secret-oci-tok', cookie: 'a=b' } },
       {
         purpose: 'oci',
         dnsResolver: publicDns,
-        fetchFn: async () => {
+        fetchFn: async (_url, init) => {
           hopCount += 1;
           if (hopCount === 1) {
             return new Response(null, {
@@ -328,12 +432,16 @@ describe('Wave 1 Security Foundation (REQ-003, REQ-004, REQ-005, REQ-006)', () =
               headers: { location: 'https://production.cloudflare.docker.com/blob-1' },
             });
           }
+          const h = new Headers(init?.headers);
+          secondHopAuth = h.get('authorization');
+          expect(h.get('cookie')).toBeNull();
           return new Response('{"ok":true}', { status: 200 });
         },
       }
     );
     expect(okRes.status).toBe(200);
     expect(okRes.bodyText).toBe('{"ok":true}');
+    expect(secondHopAuth).toBeNull();
 
     // Redirect to non-allowlisted host blocked
     await expect(
@@ -370,10 +478,10 @@ describe('Wave 1 Security Foundation (REQ-003, REQ-004, REQ-005, REQ-006)', () =
     // Oversized Content-Length and oversized body blocked
     await expect(
       safeFetch(
-        'https://docs.docker.com/ref',
+        'https://registry.npmjs.org/@sinfallas/mcp-dockerhub-rest/latest',
         { method: 'GET' },
         {
-          purpose: 'docs',
+          purpose: 'npm-update',
           dnsResolver: publicDns,
           fetchFn: async () =>
             new Response('tiny', { status: 200, headers: { 'content-length': '9999999' } }),

@@ -11,6 +11,7 @@ import { createServiceContext } from '../../src/mcp/server.js';
 import { writeAtomicFile0600 } from '../../src/security/fileGuard.js';
 import { diffNamespaceState, exportComplianceSarif } from '../../src/services/complianceService.js';
 import { auditSecurityPosture, verifyOps11xDigest } from '../../src/services/postureService.js';
+import { computeSnapshotCanonicalPayload } from '../../src/services/snapshotHelper.js';
 import { FakeDockerHubServer } from '../helpers/fakeDockerHubServer.js';
 
 describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & SARIF 2.1.0 (REQ-020)', () => {
@@ -43,7 +44,14 @@ describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & S
     });
   }
 
-  it('REQ-020 evaluates all 16 HUB-SEC-001..016 rules deterministically with SKIPPED/FAIL/WARN/PASS and zero hardcoded PASS', async () => {
+  it('REQ-020 evaluates all 16 HUB-SEC-001..016 rules deterministically with SKIPPED/FAIL/WARN/PASS, real baseline drift, multi-arch config & list hydration', async () => {
+    const preCtx = makeCtx({ DOCKERHUB_ALLOW_WRITES: 'true' });
+    const preBaselinePath = path.join(tmpDir, 'pre-leaky-baseline.json');
+    await diffNamespaceState(preCtx, {
+      namespace: 'acme',
+      saveSnapshotPath: preBaselinePath,
+    });
+
     // Unhealthy public repo exercising FAIL/WARN branches
     fake.repos.set('acme/prod-leaky', {
       namespace: 'acme',
@@ -91,7 +99,7 @@ describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & S
     const badAudit = await auditSecurityPosture(ctxWritesNoProt, {
       namespace: 'acme',
       repository: 'prod-leaky',
-      driftDetected: true,
+      baselineFile: preBaselinePath,
     });
     const byRule = new Map(badAudit.findings.map((f) => [f.ruleId, f.status]));
     expect(badAudit.findings).toHaveLength(16);
@@ -111,6 +119,24 @@ describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & S
     expect(byRule.get('HUB-SEC-014')).toBe('WARN');
     expect(byRule.get('HUB-SEC-015')).toBe('FAIL');
     expect(byRule.get('HUB-SEC-016')).toBe('FAIL');
+
+    // Clean multi-arch repo with list hydration (omitFullDescInList = true) passes HUB-SEC-003, HUB-SEC-004, HUB-SEC-009
+    fake.repos.delete('acme/prod-leaky');
+    fake.tags.delete('acme/prod-leaky');
+    fake.omitFullDescInList = true;
+    try {
+      const hydratedAudit = await auditSecurityPosture(makeCtx(), {
+        namespace: 'acme',
+        baselineFile: preBaselinePath,
+      });
+      const hydByRule = new Map(hydratedAudit.findings.map((f) => [f.ruleId, f.status]));
+      expect(hydByRule.get('HUB-SEC-003')).toBe('PASS');
+      expect(hydByRule.get('HUB-SEC-004')).toBe('PASS');
+      expect(hydByRule.get('HUB-SEC-009')).toBe('PASS');
+      expect(hydByRule.get('HUB-SEC-016')).toBe('PASS');
+    } finally {
+      fake.omitFullDescInList = false;
+    }
 
     // Empty repo with anonymous client -> proves rules return SKIPPED, never hardcoded PASS
     fake.repos.set('acme/empty-pub', {
@@ -151,8 +177,6 @@ describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & S
     expect(skippedByRule.get('HUB-SEC-016')).toBe('SKIPPED');
 
     // Clean up extra repos
-    fake.repos.delete('acme/prod-leaky');
-    fake.tags.delete('acme/prod-leaky');
     fake.repos.delete('acme/empty-pub');
     fake.tags.delete('acme/empty-pub');
   });
@@ -172,13 +196,13 @@ describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & S
     expect(syntheticRes.gate_passed).toBe(false);
     expect(syntheticRes.reason).toContain('OPS-IMG-SYNTHETIC-DIGEST');
 
-    // Valid target + explicit N-1 rollback + platforms pass
+    // Valid target + explicit N-1 rollback + platforms (including variant linux/arm64/v8) pass
     const okRes = await verifyOps11xDigest(ctx, {
       namespace: 'acme',
       repository: 'webapp',
       targetDigest: dLatest,
       rollbackDigest: dPrev,
-      requiredPlatforms: ['linux/amd64', 'linux/arm64'],
+      requiredPlatforms: ['linux/amd64', 'linux/arm64', 'linux/arm64/v8'],
     });
     expect(okRes.gate_passed).toBe(true);
     expect(okRes.rollback_ready).toBe(true);
@@ -206,11 +230,13 @@ describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & S
     expect(sameRollback.gate_passed).toBe(false);
   });
 
-  it('REQ-020 signs drift snapshots (SHA-256 + Ed25519) and exports redacted 0600 SARIF 2.1.0 + .sha256', async () => {
+  it('REQ-020 signs & verifies drift snapshots (SHA-256 + real Ed25519 crypto.verify + tamper detection) and exports portable basename .sha256 + 0600 SARIF 2.1.0', async () => {
     const ctx = makeCtx({ DOCKERHUB_PROTECTED_REPOS: 'acme/webapp' });
     const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
     const keyPath = path.join(tmpDir, 'ed25519.key');
+    const pubKeyPath = path.join(tmpDir, 'ed25519.pub');
     writeAtomicFile0600(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+    writeAtomicFile0600(pubKeyPath, publicKey.export({ type: 'spki', format: 'pem' }).toString());
 
     const snapPath = path.join(tmpDir, 'baseline.json');
     const initial = await diffNamespaceState(ctx, {
@@ -220,16 +246,70 @@ describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & S
     });
     expect(initial.snapshot.ed25519_signature).toBeTruthy();
     expect(fs.statSync(snapPath).mode & 0o077).toBe(0);
-    expect(fs.existsSync(`${snapPath}.sha256`)).toBe(true);
-    expect(publicKey).toBeTruthy();
+    const snapFileSha = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(snapPath, 'utf8'), 'utf8')
+      .digest('hex');
+    expect(fs.readFileSync(`${snapPath}.sha256`, 'utf8')).toBe(`${snapFileSha}  baseline.json\n`);
 
-    // No drift against baseline
+    // Real cryptographic Ed25519 verification against canonical snapshot body
+    const canonical = computeSnapshotCanonicalPayload('acme', initial.snapshot.repos);
+    expect(
+      crypto.verify(
+        null,
+        Buffer.from(canonical, 'utf8'),
+        publicKey,
+        Buffer.from(initial.snapshot.ed25519_signature!, 'base64')
+      )
+    ).toBe(true);
+
+    // No drift against verified signed baseline
     const noDrift = await diffNamespaceState(ctx, {
       namespace: 'acme',
       baselineFile: snapPath,
+      ed25519PublicKeyFile: pubKeyPath,
     });
     expect(noDrift.drift.compared).toBe(true);
     expect(noDrift.drift.has_drift).toBe(false);
+
+    // Tampered SHA-256 or forged Ed25519 signature rejected with SECURITY_ERROR
+    const tamperedPath = path.join(tmpDir, 'tampered.json');
+    writeAtomicFile0600(
+      tamperedPath,
+      JSON.stringify({ ...initial.snapshot, sha256: '0'.repeat(64) }, null, 2)
+    );
+    await expect(
+      diffNamespaceState(ctx, { namespace: 'acme', baselineFile: tamperedPath })
+    ).rejects.toMatchObject({ code: 'SECURITY_ERROR' });
+
+    const forgedSigPath = path.join(tmpDir, 'forged.json');
+    writeAtomicFile0600(
+      forgedSigPath,
+      JSON.stringify(
+        { ...initial.snapshot, ed25519_signature: Buffer.alloc(64).toString('base64') },
+        null,
+        2
+      )
+    );
+    await expect(
+      diffNamespaceState(ctx, {
+        namespace: 'acme',
+        baselineFile: forgedSigPath,
+        ed25519PublicKeyFile: pubKeyPath,
+      })
+    ).rejects.toMatchObject({ code: 'SECURITY_ERROR' });
+
+    const unsignedPath = path.join(tmpDir, 'unsigned.json');
+    const unsignedSnap = { ...initial.snapshot };
+    delete (unsignedSnap as { ed25519_signature?: string }).ed25519_signature;
+    writeAtomicFile0600(unsignedPath, JSON.stringify(unsignedSnap, null, 2));
+    await expect(
+      diffNamespaceState(ctx, {
+        namespace: 'acme',
+        baselineFile: unsignedPath,
+        ed25519PublicKeyFile: pubKeyPath,
+      })
+    ).rejects.toMatchObject({ code: 'SECURITY_ERROR' });
 
     // Mutate tag to trigger drift
     const orig = fake.tags.get('acme/webapp')![0]!.digest;
@@ -237,12 +317,13 @@ describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & S
     const drifted = await diffNamespaceState(ctx, {
       namespace: 'acme',
       baselineFile: snapPath,
+      ed25519PublicKeyFile: pubKeyPath,
     });
     expect(drifted.drift.has_drift).toBe(true);
     expect(drifted.drift.changed).toEqual(['acme/webapp']);
     fake.tags.get('acme/webapp')![0]!.digest = orig;
 
-    // Export SARIF 2.1.0 0600 + .sha256
+    // Export SARIF 2.1.0 0600 + portable basename .sha256
     const sarifOut = path.join(tmpDir, 'posture.sarif');
     const exported = await exportComplianceSarif(ctx, {
       namespace: 'acme',
@@ -250,6 +331,9 @@ describe('Wave 2 SecOps HUB-SEC-001..016, Ops-11X Digest/N-1 Verifier, Drift & S
     });
     expect(fs.statSync(sarifOut).mode & 0o077).toBe(0);
     expect(fs.statSync(`${sarifOut}.sha256`).mode & 0o077).toBe(0);
+    expect(fs.readFileSync(`${sarifOut}.sha256`, 'utf8')).toBe(
+      `${exported.sha256}  posture.sarif\n`
+    );
     const sarifDoc = JSON.parse(fs.readFileSync(sarifOut, 'utf8'));
     expect(sarifDoc.version).toBe('2.1.0');
     expect(sarifDoc.runs[0].tool.driver.name).toBe('@sinfallas/mcp-dockerhub-rest');

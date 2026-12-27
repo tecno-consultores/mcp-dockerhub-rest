@@ -3,6 +3,7 @@
 
 import type { AccountConfig } from '../config/inventory.js';
 import { DockerHubError } from '../security/errors.js';
+import { redactString } from '../security/redactor.js';
 import {
   safeFetch,
   type DnsResolver,
@@ -14,10 +15,12 @@ import { HUB_API_BASE_URL, HubEndpoints } from './endpoints.js';
 
 const PROACTIVE_REFRESH_LEAD_MS = 60_000;
 const FALLBACK_TTL_MS = 300_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface CachedToken {
   readonly jwt: string;
   readonly expiresAtMs: number;
+  readonly tokenUuid?: string;
 }
 
 export interface HubAuthDeps {
@@ -30,22 +33,44 @@ export interface HubAuthDeps {
   readonly nowMs?: () => number;
 }
 
-function parseJwtPayloadExp(segment: string): number | undefined {
+interface DecodedJwtMeta {
+  readonly expiresAtMs?: number;
+  readonly tokenUuid?: string;
+}
+
+function extractOptionalUuid(payload: Record<string, unknown>): string | undefined {
+  for (const key of ['token_uuid', 'jti']) {
+    const val = payload[key];
+    if (typeof val === 'string' && UUID_RE.test(val)) return val;
+  }
+  return undefined;
+}
+
+function parseJwtSegmentMeta(segment: string): DecodedJwtMeta {
   try {
     const json = Buffer.from(segment, 'base64url').toString('utf8');
-    const payload = JSON.parse(json) as { readonly exp?: unknown };
-    return typeof payload.exp === 'number' && Number.isFinite(payload.exp)
-      ? payload.exp * 1000
-      : undefined;
+    const payload = JSON.parse(json) as Record<string, unknown>;
+    const exp = payload['exp'];
+    const expiresAtMs = typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : undefined;
+    return definedFields({ expiresAtMs, tokenUuid: extractOptionalUuid(payload) });
   } catch {
-    return undefined;
+    return {};
   }
 }
 
-function decodeJwtExpMs(jwt: string, fallbackNowMs: number): number {
+function decodeJwtMeta(
+  jwt: string,
+  fallbackNowMs: number
+): {
+  readonly expiresAtMs: number;
+  readonly tokenUuid?: string;
+} {
   const parts = jwt.split('.');
-  const expMs = parts.length === 3 && parts[1] ? parseJwtPayloadExp(parts[1]) : undefined;
-  return expMs ?? fallbackNowMs + FALLBACK_TTL_MS;
+  const parsed = parts.length === 3 && parts[1] ? parseJwtSegmentMeta(parts[1]) : {};
+  return {
+    expiresAtMs: parsed.expiresAtMs ?? fallbackNowMs + FALLBACK_TTL_MS,
+    ...definedFields({ tokenUuid: parsed.tokenUuid }),
+  };
 }
 
 function assertAuthStatusOk(res: SafeFetchResult): void {
@@ -67,11 +92,22 @@ function assertAuthStatusOk(res: SafeFetchResult): void {
   }
 }
 
+function parseAuthJson(bodyText: string): {
+  readonly access_token?: unknown;
+  readonly token?: unknown;
+} {
+  try {
+    return JSON.parse(bodyText) as { readonly access_token?: unknown; readonly token?: unknown };
+  } catch {
+    throw new DockerHubError(
+      `Malformed JSON from /v2/auth/token: ${redactString(bodyText.slice(0, 120))}`,
+      { code: 'AUTH_FAILED', exitCode: 4 }
+    );
+  }
+}
+
 function extractJwtField(bodyText: string): string {
-  const parsed = JSON.parse(bodyText) as {
-    readonly access_token?: unknown;
-    readonly token?: unknown;
-  };
+  const parsed = parseAuthJson(bodyText);
   if (typeof parsed.access_token === 'string') return parsed.access_token;
   if (typeof parsed.token === 'string') return parsed.token;
   return '';
@@ -108,6 +144,10 @@ export class HubAuthManager {
       Boolean(this.account.username) &&
       Boolean(this.account.token)
     );
+  }
+
+  getActiveTokenUuid(): string | undefined {
+    return this.account.tokenUuid ?? this.cached?.tokenUuid;
   }
 
   invalidate(): void {
@@ -148,7 +188,12 @@ export class HubAuthManager {
       }
     );
     const jwt = parseTokenResponse(res);
-    this.cached = { jwt, expiresAtMs: decodeJwtExpMs(jwt, this.nowMs()) };
+    const meta = decodeJwtMeta(jwt, this.nowMs());
+    this.cached = {
+      jwt,
+      expiresAtMs: meta.expiresAtMs,
+      ...definedFields({ tokenUuid: meta.tokenUuid }),
+    };
     return jwt;
   }
 }

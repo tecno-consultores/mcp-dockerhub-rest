@@ -3,6 +3,7 @@
 
 import type { AccountConfig, RuntimeConfig } from '../config/inventory.js';
 import { profileAllows, type ToolsetProfile } from '../config/profiles.js';
+import { definedFields } from '../utils/compact.js';
 import { securityError } from './errors.js';
 import { validateSafeRegex } from './validators.js';
 
@@ -33,6 +34,11 @@ export interface TagProtectionOptions {
   readonly allowDeleteSemver?: boolean;
   readonly allowDeleteNMinus1?: boolean;
   readonly immutable?: ImmutableSettingsLike;
+}
+
+export interface SelfTokenCheckContext {
+  readonly activeTokenUuid?: string;
+  readonly isCurrentSession?: boolean;
 }
 
 function matchesWildcardParts(target: string, parts: readonly string[]): boolean {
@@ -98,12 +104,27 @@ export function assertD1ProtectedRepo(
   );
 }
 
+function parseTimestampMs(iso?: string): number {
+  if (!iso) return Number.NEGATIVE_INFINITY;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+}
+
+function compareTagsNewestFirst(a: TagSummaryLike, b: TagSummaryLike): number {
+  const diff = parseTimestampMs(b.last_updated) - parseTimestampMs(a.last_updated);
+  return diff !== 0 ? diff : a.name.localeCompare(b.name);
+}
+
+function collectDistinctDigests(tags: readonly TagSummaryLike[]): string[] {
+  const sorted = [...tags].sort(compareTagsNewestFirst);
+  return [...new Set(sorted.map((t) => t.digest).filter((d): d is string => Boolean(d)))];
+}
+
 export function computeNMinus1Digest(tags: readonly TagSummaryLike[]): string | undefined {
-  const sorted = [...tags].sort((a, b) =>
-    (b.last_updated ?? '').localeCompare(a.last_updated ?? '')
-  );
-  const distinct = [...new Set(sorted.map((t) => t.digest).filter((d): d is string => Boolean(d)))];
-  return distinct[1];
+  const releaseTags = tags.filter((t) => t.name === 'latest' || SEMVER_TAG_RE.test(t.name));
+  const releaseDigests = collectDistinctDigests(releaseTags);
+  if (releaseDigests.length >= 2) return releaseDigests[1];
+  return collectDistinctDigests(tags)[1];
 }
 
 export function matchesImmutableTag(tagName: string, immutable?: ImmutableSettingsLike): boolean {
@@ -138,9 +159,16 @@ export function getTagProtectionReason(
 export function assertD5RepoDeleteAllowed(
   runtime: RuntimeConfig,
   account: AccountConfig,
-  activeProfile: ToolsetProfile
+  activeProfile: ToolsetProfile,
+  principalHasMutate?: boolean
 ): void {
-  assertWriteEnabled({ runtime, account, activeProfile, requiredProfile: 'full' });
+  assertWriteEnabled({
+    runtime,
+    account,
+    activeProfile,
+    requiredProfile: 'full',
+    ...definedFields({ principalHasMutate }),
+  });
   if (!runtime.allowRepoDelete) {
     throw securityError(
       'GUARDRAIL_BLOCKED',
@@ -152,9 +180,16 @@ export function assertD5RepoDeleteAllowed(
 export function assertD6TokenMutationsAllowed(
   runtime: RuntimeConfig,
   account: AccountConfig,
-  activeProfile: ToolsetProfile
+  activeProfile: ToolsetProfile,
+  principalHasMutate?: boolean
 ): void {
-  assertWriteEnabled({ runtime, account, activeProfile, requiredProfile: 'admin-ops' });
+  assertWriteEnabled({
+    runtime,
+    account,
+    activeProfile,
+    requiredProfile: 'admin-ops',
+    ...definedFields({ principalHasMutate }),
+  });
   if (!runtime.allowTokenMutations) {
     throw securityError(
       'GUARDRAIL_BLOCKED',
@@ -166,9 +201,16 @@ export function assertD6TokenMutationsAllowed(
 export function assertD6OrgMutationsAllowed(
   runtime: RuntimeConfig,
   account: AccountConfig,
-  activeProfile: ToolsetProfile
+  activeProfile: ToolsetProfile,
+  principalHasMutate?: boolean
 ): void {
-  assertWriteEnabled({ runtime, account, activeProfile, requiredProfile: 'admin-ops' });
+  assertWriteEnabled({
+    runtime,
+    account,
+    activeProfile,
+    requiredProfile: 'admin-ops',
+    ...definedFields({ principalHasMutate }),
+  });
   if (!runtime.allowOrgMutations) {
     throw securityError(
       'GUARDRAIL_BLOCKED',
@@ -177,15 +219,18 @@ export function assertD6OrgMutationsAllowed(
   }
 }
 
+function matchesTokenUuid(expected: string | undefined, targetUuid: string): boolean {
+  return Boolean(expected) && expected!.toLowerCase() === targetUuid.toLowerCase();
+}
+
 export function assertD7NotSelfToken(
   account: AccountConfig,
   targetUuid: string,
-  targetLabel?: string
+  checkCtx: SelfTokenCheckContext = {}
 ): void {
-  const isSameUuid =
-    Boolean(account.tokenUuid) && account.tokenUuid!.toLowerCase() === targetUuid.toLowerCase();
-  const isActiveLabel = targetLabel?.toLowerCase() === 'active-session-pat';
-  if (isSameUuid || isActiveLabel) {
+  const isSameAccountUuid = matchesTokenUuid(account.tokenUuid, targetUuid);
+  const isSameActiveUuid = matchesTokenUuid(checkCtx.activeTokenUuid, targetUuid);
+  if (isSameAccountUuid || isSameActiveUuid || checkCtx.isCurrentSession === true) {
     throw securityError(
       'GUARDRAIL_BLOCKED',
       'D7 (non-overridable): Cannot revoke or delete the active session PAT/OAT.'

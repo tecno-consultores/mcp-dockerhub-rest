@@ -45,6 +45,9 @@ if [ ! -w "${TRIVY_CACHE}" ]; then
   mkdir -p "${TRIVY_CACHE}"
 fi
 
+SKIP_FILES=".env,.env.local,.env.deploy,accounts.yaml,accounts.yml,accounts.json,rbac.yaml,rbac.yml,rbac.json"
+SKIP_DIRS="node_modules,dist,coverage,.stryker-tmp,.git,reports,.agents/.cache"
+
 echo "▶ [QA-11X] Auditing Compose & IaC misconfigurations + secrets (offline)..."
 docker run --rm --restart=no --network none \
   --security-opt=no-new-privileges:true --cap-drop=ALL \
@@ -52,8 +55,8 @@ docker run --rm --restart=no --network none \
   -e HOME=/tmp \
   -v "${REPO_ROOT}:/app:ro" -w /app \
   "${TRIVY_IMAGE}" fs --scanners misconfig,secret --severity HIGH,CRITICAL --exit-code 1 \
-  --skip-files .env,.env.local,.env.deploy \
-  --skip-dirs node_modules,dist,coverage,.stryker-tmp,.git,reports,.agents/.cache \
+  --skip-files "${SKIP_FILES}" \
+  --skip-dirs "${SKIP_DIRS}" \
   /app
 
 if [ "${OFFLINE}" = false ]; then
@@ -65,8 +68,8 @@ if [ "${OFFLINE}" = false ]; then
     -v "${TRIVY_CACHE}:/cache" \
     -v "${REPO_ROOT}:/app:ro" -w /app \
     "${TRIVY_IMAGE}" fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
-    --skip-files .env,.env.local,.env.deploy \
-    --skip-dirs node_modules,dist,coverage,.stryker-tmp,.git,reports,.agents/.cache \
+    --skip-files "${SKIP_FILES}" \
+    --skip-dirs "${SKIP_DIRS}" \
     /app
 fi
 

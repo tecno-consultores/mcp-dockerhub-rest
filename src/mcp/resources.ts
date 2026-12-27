@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Tecno Consultores
 
+import { createRequire } from 'node:module';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { redactValue } from '../security/redactor.js';
 import { getRateLimitsSnapshot, listConfiguredAccounts } from '../services/accountService.js';
 import type { ServiceContext } from '../services/types.js';
+
+const requireCatalog = createRequire(import.meta.url);
+const ENDPOINTS_CATALOG = requireCatalog('../../schemas/dockerhub-endpoints-v2.json') as Record<
+  string,
+  unknown
+>;
 
 export const RESOURCE_URIS = [
   'dockerhub://accounts',
@@ -12,32 +19,6 @@ export const RESOURCE_URIS = [
   'dockerhub://endpoints-catalog',
   'dockerhub://rate-limits',
 ] as const;
-
-const ENDPOINTS_CATALOG = {
-  api_base: 'https://hub.docker.com/v2',
-  oci_auth: 'https://auth.docker.io/token',
-  oci_registry: 'https://registry-1.docker.io/v2',
-  supported_domains: [
-    'auth',
-    'search',
-    'repositories',
-    'tags',
-    'immutabletags',
-    'webhooks',
-    'access-tokens',
-    'orgs',
-    'auditlogs',
-    'oci-manifests',
-    'oci-config',
-    'oci-referrers',
-  ],
-  permanently_blocked_retired_endpoints: [
-    '/v2/namespaces/{ns}/delete-images',
-    '/v2/namespaces/{ns}/repositories/{repo}/images',
-    '/v2/namespaces/{ns}/repositories/{repo}/images-summary',
-    '/v2/namespaces/{ns}/repositories/{repo}/images/{digest}/tags',
-  ],
-};
 
 function makeJsonResource(uri: string, payload: unknown) {
   return {
@@ -59,6 +40,7 @@ function buildGuardrailsState(ctx: ServiceContext) {
     allow_token_mutations: ctx.runtime.allowTokenMutations,
     allow_org_mutations: ctx.runtime.allowOrgMutations,
     offline: ctx.runtime.offline,
+    data_dir_configured: Boolean(ctx.runtime.dataDir),
     protected_repos: ctx.runtime.protectedRepos,
     guardrails: {
       D1: 'Protected repositories wildcard allowlist',

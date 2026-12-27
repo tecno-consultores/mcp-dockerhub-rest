@@ -44,10 +44,10 @@ Docker Hub retiró definitivamente el 11 de diciembre de 2023 las rutas heredada
 | **Immutable Tags** | `POST /v2/namespaces/{ns}/repositories/{repo}/immutabletags/verify` | PAT / OAT (`repo:read`) | Verificar impacto de reglas de inmutabilidad sin mutar |
 | **Webhooks** | `GET` / `POST` / `DELETE /v2/repositories/{ns}/{repo}/webhooks[/{slug}]` | PAT (`Delete`) / OAT (`webhook:edit`) | URLs estrictamente `https://` + anti-SSRF + redacción de secretos en URL |
 | **Webhooks History** | `GET /v2/repositories/{ns}/{repo}/webhooks/{slug}/history` | PAT / OAT | Diagnóstico de entregas recientes de webhooks |
-| **PATs** | `GET` / `POST` / `GET {uuid}` / `PATCH {uuid}` / `DELETE {uuid}` `/v2/access-tokens` | PAT (con permiso cuenta) | Inventario siempre en `sre-ro`; mutación tras cerrojo `D6` + bloqueo `D7` |
-| **OATs** | `GET` / `POST` / `GET {id}` / `PATCH {id}` / `DELETE {id}` `/v2/orgs/{org}/access-tokens` | Org Owner / OAT admin | Solo planes Team/Business; degradación limpia `PLAN_FEATURE_UNAVAILABLE` |
-| **Org & Grupos** | `GET /v2/orgs/{org}/members`, `GET /v2/orgs/{org}/groups[/{group}/members]` | Org Member / OAT | Lectura en `sre-ro`; asignación repo-grupo (`POST/PATCH .../repositories/{repo}/groups`) tras `D6` |
-| **Audit Logs** | `GET /v2/auditlogs/{account}` y `GET /v2/auditlogs/{account}/actions` | Org Owner / Audit scope | Degradación limpia `PLAN_FEATURE_UNAVAILABLE` en cuentas Personal |
+| **PATs** | `GET` / `POST` / `DELETE {uuid}` `/v2/access-tokens` | PAT (con permiso cuenta) | Inventario en `admin-ops` (redactado); mutación tras cerrojo `D6` + bloqueo `D7` |
+| **OATs** | `GET` / `POST` / `DELETE {id}` `/v2/orgs/{org}/access-tokens` | Org Owner / OAT admin | Activado con parámetro opcional `org`; solo Team/Business (`PLAN_FEATURE_UNAVAILABLE` en Personal) |
+| **Org & Grupos** | `GET /v2/orgs/{org}/members`, `GET /v2/orgs/{org}/groups` | Org Member / OAT | Lectura en `admin-ops`; asignación repo-grupo (`POST/PATCH/DELETE .../repositories/{ns}/{repo}/groups[/{id}]`) tras `D6` |
+| **Audit Logs** | `GET /v2/auditlogs/{account}` | Org Owner / Audit scope | Lectura paginada en `sre-ro`; degradación limpia `PLAN_FEATURE_UNAVAILABLE` en cuentas Personal |
 
 > **Nota sobre compatibilidad de rutas:** Donde Docker Hub mantenga únicamente rutas `/v2/repositories/{ns}/{repo}/webhooks...`, el cliente encapsula el enrutamiento en `src/client/endpoints.ts` para no dispersar paths en los servicios de negocio.
 
@@ -125,21 +125,22 @@ Docker Hub retiró definitivamente el 11 de diciembre de 2023 las rutas heredada
 
 ---
 
-## 4. Subcomandos CLI Agent-First (`12` Subcomandos)
+## 4. Subcomandos CLI Agent-First (`13` Subcomandos)
 
-Misma base de código (`core/`) con Dual-UX (tabla compacta humana o `--json` minificado + `--quiet-ok <= 512 B`):
+Misma base de código (`src/`) con Dual-UX (tabla/resumen compacto humano o `--json` minificado + `--quiet-ok <= 512 B`):
 
 | Subcomando | Propósito |
 | :--- | :--- |
-| `serve [--stdio \| --transport http]` | Arranca el servidor MCP (`stdio` o Stateless Streamable HTTP endurecido). Sin flags sobre TTY imprime ayuda y sale `0` (`QA-CLI-TTY-01`). |
-| `doctor [--live] [--offline] [--json]` | Verifica versión Node, permisos `0600` del inventario, conectividad Hub/OCI, validez del token, cuotas y check opcional de actualización npmjs. |
+| `serve [--stdio \| --transport http]` | Arranca el servidor MCP (`stdio` o Stateless Streamable HTTP endurecido). Sin flags sobre TTY imprime ayuda y sale `0` (`QA-CLI-TTY-01`); sobre pipe no-TTY inicia `stdio`. |
+| `doctor [--live] [--offline] [--json]` | Verifica versión Node, permisos `0600` del inventario, conectividad Hub y OCI, validez del token, cuotas y check opcional de actualización npmjs. |
 | `init-inventory --output <path>` | Genera plantilla YAML `0600` multi-cuenta usando solo referencias `*_env`. |
-| `install-skill [--target auto \| --dir <path>]` | Instala el `SKILL.md` empaquetado (`< 16 KB`) en el IDE/agente. |
-| `mcp-config [--client auto]` | Imprime o sugiere el bloque JSON de configuración MCP sin secretos en texto plano. |
+| `install-skill [--target auto \| --dir <path>]` | Instala el `SKILL.md` empaquetado (`< 16 KB`) en el IDE/agente (detecta IDE en `--target auto`; falla `exit 2` ante targets desconocidos). |
+| `mcp-config [--client auto\|antigravity\|claude\|cursor\|vscode\|windsurf]` | Imprime el bloque JSON de configuración MCP (`servers` en VS Code, `mcpServers` en los demás) sin secretos en texto plano. |
 | `repo <ls\|get\|create\|update\|privacy\|delete-plan>` | Gestión directa de repositorios desde consola o CI. |
-| `tag <ls\|get\|inspect\|compare\|delete-plan\|immutable>` | Gestión e inspección de tags, manifiestos OCI multi-arch e inmutabilidad. |
-| `prune <ns/repo> [--keep-last N] [--older-than D] [--execute <plan-file>]` | Poda gobernada con `--dry-run` implícito y firma HMAC. |
-| `audit <namespace> [--sarif <path>] [--ops11x-ref <ns/repo@sha256:...>]` | Auditoría `HUB-SEC-001..016`, verificación Ops-11X y exportación SARIF 2.1.0 `0600`. |
-| `export-compliance <namespace> --out <file.sarif>` | Exportación directa de postura SARIF 2.1.0 + `.sha256` para `qa-11x-hub`. |
-| `upgrade [--dry-run] [--offline] [--cache-only]` | Asistente de actualización segura y limpieza de caché `~/.npm/_npx`. |
+| `tag <ls\|get\|inspect\|compare\|delete-plan\|immutable>` | Gestión e inspección de tags, manifiestos OCI multi-arch e inmutabilidad (`--verify`, `--disable`, `--rules`). |
+| `prune <ns/repo> [--keep-last N] [--older-than D] [--execute <plan-file>]` | Poda gobernada con `--dry-run` implícito, firma HMAC portable y diario anti-replay `0600`. |
+| `plan execute <plan-file>` | Ejecuta cualquier plan Safe Mode firmado (`delete_tag`, `prune_tags`, `delete_repository`, `delete_webhook`, `revoke_access_token`, `make_repository_public`) entre procesos CLI usando `DOCKERHUB_PLAN_SIGNING_SECRET` + diario `0600`. |
+| `audit <namespace> [--sarif <path>] [--baseline <file>] [--ops11x-ref <ns/repo@sha256:...>]` | Auditoría `HUB-SEC-001..016` (exit `5` si `fail > 0`), verificación Ops-11X (`--required-platforms`, `--rollback-digest`) y exportación SARIF 2.1.0 `0600`. |
+| `export-compliance <namespace> --out <file.sarif>` | Exportación directa de postura SARIF 2.1.0 + `.sha256` portable (basename) para `qa-11x-hub`. |
+| `upgrade [--dry-run] [--offline] [--cache-only] [--sync-skill]` | Asistente de actualización segura, limpieza real de caché `~/.npm/_npx` y sincronización opcional de `SKILL.md`. |
 | `completion <bash\|zsh\|fish>` | Generador de autocompletado shell. |

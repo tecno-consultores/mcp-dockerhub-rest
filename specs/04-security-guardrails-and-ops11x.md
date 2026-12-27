@@ -16,11 +16,11 @@ Todas las operaciones mutantes y destructivas atraviesan de forma determinista e
 | :-: | :--- | :--- | :---: |
 | **`D1`** | **Repositorios y Namespaces Protegidos** | Evalúa `DOCKERHUB_PROTECTED_REPOS` (env + inventario, soporte de comodines `*`). Bloquea borrado de repositorios y borrado masivo de tags en repositorios protegidos. | Solo borrado de tags no protegidos con `allow_protected_repo_prune: true` dentro del plan |
 | **`D2`** | **Retención `latest`, SemVer y Digest `N-1`** | Protege automáticamente el tag `latest`, tags que cumplan SemVer estable (`^v?\d+\.\d+\.\d+$`) y el digest distinto `N-1` más reciente inmediatamente anterior al último release (`OPS-BACKUP-BEFORE-MUTATE-01`). | Solo con banderas explícitas por plan (`allow_delete_latest`, `allow_delete_semver`, `allow_delete_n_minus_1`) registradas en auditoría |
-| **`D3`** | **Pre-Chequeo de *Immutable Tags*** | Antes de planificar cualquier borrado de tags, consulta la política de *immutable tags* del repositorio y excluye automáticamente los tags que coincidan con reglas activas (`skipped_protected[].reason = "IMMUTABLE_TAG"`). | No (debe modificarse primero la política de inmutabilidad) |
+| **`D3`** | **Pre-Chequeo de *Immutable Tags*** | Antes de planificar cualquier borrado de tags, consulta la política de *immutable tags* del repositorio y excluye automáticamente los tags que coincidan con reglas activas (`skipped_protected[].reason = "D3_IMMUTABLE_TAG"` en poda masiva; bloqueo `GUARDRAIL_BLOCKED` en `hub_delete_tag_plan`). | No (debe modificarse primero la política de inmutabilidad) |
 | **`D4`** | **Protección contra Exposición Pública Accidental** | Cambiar visibilidad `private -> public` exige perfil `admin-ops` + plan firmado Hybrid Safe Mode con advertencia explícita del número de tags y pulls que quedarán públicos. | No (siempre exige Safe Mode al pasar a público) |
 | **`D5`** | **Cerrojo de Borrado de Repositorios** | Eliminar un repositorio entero (`hub_delete_repository_plan`) permanece bloqueado por defecto. Exige simultáneamente perfil `full`, `DOCKERHUB_ALLOW_REPO_DELETE=true`, `allow_writes=true` en la cuenta y confirmación del slug exacto `namespace/repository` dentro del plan HMAC. | Solo mediante opt-in explícito `DOCKERHUB_ALLOW_REPO_DELETE=true` |
 | **`D6`** | **Cerrojos de Tokens y Organizaciones** | Crear/revocar PATs/OATs exige `DOCKERHUB_ALLOW_TOKEN_MUTATIONS=true`; modificar equipos/grupos/permisos de org exige `DOCKERHUB_ALLOW_ORG_MUTATIONS=true`. | Solo mediante opt-in explícito |
-| **`D7`** | **Bloqueo de Auto-Revocación del Token Activo** | Impide revocar o eliminar el token PAT/OAT que coincide con la sesión en ejecución (detectado por UUID/label/fingerprint cuando la API lo exponga o por comparación de prefijo/metadatos). | **NO ANULABLE** (hard lock permanente) |
+| **`D7`** | **Bloqueo de Auto-Revocación del Token Activo** | Impide revocar o eliminar el token PAT/OAT que coincide con la sesión en ejecución (comparando `DOCKERHUB_TOKEN_UUID` / `token_uuid_env`, el claim JWT `jti`/`token_uuid` si Docker Hub lo incluye o `is_current_session`). | **NO ANULABLE** (hard lock permanente) |
 | **`D8`** | **Análisis de Digests Compartidos** | Antes de borrar un tag, verifica si su `@sha256:` es compartido por otro tag protegido (`latest`, SemVer, `N-1`) y emite advertencia estructurada `SHARED_DIGEST_WITH_PROTECTED_TAG` en el plan para que el operador distinga des-etiquetado de pérdida de imagen. | Informativo obligatorio en el plan |
 
 ---
@@ -55,8 +55,9 @@ Toda operación destructiva sigue un protocolo obligatorio de **2 fases** (nunca
 2. **Fase 2 — Ejecución (`hub_execute_safe_plan`):**
    - Verifica `DOCKERHUB_ALLOW_WRITES=true`, `account.allow_writes=true`, perfil mínimo y cerrojos `D4`/`D5`/`D6`/`D7`.
    - Verifica `signature` con `crypto.timingSafeEqual` sobre la serialización canónica del plan.
-   - Verifica `now <= expires_at` (`TTL <= 300s`) y que `plan_id` no haya sido consumido previamente (*anti-replay* en memoria).
-   - Ejecuta cada objetivo secuencialmente respetando *rate limits*, registra cada resultado individual en `results[]` (`{ target, status: "DELETED" | "FAILED" | "SKIPPED", http_status, error? }`) y escribe una entrada redactada en el log de auditoría NDJSON `0600`.
+   - Verifica `now <= expires_at` (`TTL <= 300s`) y que `plan_id` no haya sido consumido previamente (*anti-replay* en memoria y, para planes portables CLI con `DOCKERHUB_PLAN_SIGNING_SECRET`, en el diario persistente `chmod 0600` `DOCKERHUB_PLAN_JOURNAL_FILE` con evicción automática de entradas expiradas).
+   - Ejecuta cada objetivo secuencialmente respetando *rate limits* y re-verificando `D1`, registra cada resultado individual en `results[]` (`{ target, status: "DELETED" | "FAILED" | "SKIPPED", http_status, error? }`) y escribe una entrada redactada en el log de auditoría NDJSON `0600`.
+   - En Streamable HTTP, las lecturas/escrituras de archivos locales (`hub_export_compliance_sarif`, `hub_diff_namespace_state`) quedan confinadas fail-closed a `DOCKERHUB_DATA_DIR` con requisito de scope `dockerhub:mutate` para escrituras.
    - Si falla cualquier ítem, retorna `ok: false` con `partial_failure: true` (exit code `5` en CLI), jamás un falso `200 OK` global.
 
 ---
@@ -82,7 +83,7 @@ Toda operación destructiva sigue un protocolo obligatorio de **2 fases** (nunca
 | `HUB-SEC-013` | MEDIUM | Repositorio sin descripción corta ni README (`full_description` vacío) |
 | `HUB-SEC-014` | LOW | Imagen supera umbral de tamaño configurado (`> 1024 MiB` comprimidos) |
 | `HUB-SEC-015` | HIGH | Cuenta operando sin `DOCKERHUB_PROTECTED_REPOS` configurados estando `allow_writes=true` |
-| `HUB-SEC-016` | MEDIUM | Desviación (*drift*) detectada frente a la instantánea canónica SHA-256/Ed25519 guardada |
+| `HUB-SEC-016` | MEDIUM | Desviación (*drift*) verificada criptográficamente (SHA-256 + Ed25519 opcional) frente a `baseline_file`; devuelve `SKIPPED` sin baseline real |
 
 ---
 

@@ -66,6 +66,10 @@ describe('REQ-024, REQ-025 & REQ-026: Manifest Parity, SKILL.md Budget, Offline 
     expect(srv.packages[0]?.transport.type).toBe('stdio');
     const tokVar = srv.packages[0]?.environmentVariables.find((v) => v.name === 'DOCKERHUB_TOKEN');
     expect(tokVar?.isSecret).toBe(true);
+    const dataDirVar = srv.packages[0]?.environmentVariables.find(
+      (v) => v.name === 'DOCKERHUB_DATA_DIR'
+    );
+    expect(dataDirVar?.isSecret).toBe(false);
 
     expect(calm.metadata[0]?.['qa-11x']?.version).toBe(pkg.version);
 
@@ -80,10 +84,14 @@ describe('REQ-024, REQ-025 & REQ-026: Manifest Parity, SKILL.md Budget, Offline 
     expect(skillBytes).toBeGreaterThan(400);
     expect(skillBytes).toBeLessThan(16_384);
 
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
+      version: string;
+    };
     const catalog = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, 'schemas/dockerhub-endpoints-v2.json'), 'utf8')
-    ) as { operations: unknown[]; retiredEndpointsPermanentlyBlocked: string[] };
-    expect(catalog.operations.length).toBeGreaterThanOrEqual(30);
+    ) as { version: string; operations: unknown[]; retiredEndpointsPermanentlyBlocked: string[] };
+    expect(catalog.version).toBe(pkg.version);
+    expect(catalog.operations.length).toBeGreaterThanOrEqual(36);
     expect(catalog.retiredEndpointsPermanentlyBlocked).toHaveLength(4);
 
     const runtime = loadRuntimeConfig({ DOCKERHUB_PROFILE: 'full' });

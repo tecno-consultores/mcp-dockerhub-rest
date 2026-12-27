@@ -6,13 +6,13 @@ min_version: 1.7.0
 pre-commit:
   parallel: false
   commands:
-    lint-and-typecheck:
-      run: QA_UID="$(id -u)" QA_GID="$(id -g)" docker compose -f docker-compose.qa.yml run --rm -T qa-runner sh -c "pnpm run typecheck && pnpm run lint"
+    lint-and-secrets:
+      run: bash ./scripts/qa.sh lint
     format-check:
-      run: QA_UID="$(id -u)" QA_GID="$(id -g)" docker compose -f docker-compose.qa.yml run --rm -T qa-runner pnpm run format:check
+      run: bash ./scripts/qa.sh format
 
 pre-push:
   parallel: false
   commands:
     unit-and-secrets:
-      run: QA_UID="$(id -u)" QA_GID="$(id -g)" docker compose -f docker-compose.qa.yml run --rm -T qa-runner pnpm run test:unit && bash ./scripts/verificar-secretos.sh
+      run: bash ./scripts/qa.sh unit && bash ./scripts/verificar-secretos.sh

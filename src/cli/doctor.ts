@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Tecno Consultores
 
+import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { HubEndpoints } from '../client/endpoints.js';
 import type { HubClientDeps } from '../client/hubClient.js';
+import type { OciClientDeps } from '../client/ociClient.js';
 import { loadRuntimeConfig } from '../config/inventory.js';
 import { createServiceContext } from '../mcp/server.js';
-import { assertSafeRegularFile } from '../security/fileGuard.js';
 import { redactErrorMessage } from '../security/redactor.js';
 import {
   safeFetch,
@@ -15,8 +16,10 @@ import {
   type FetchFn,
   type SafeFetchResult,
 } from '../security/ssrfGuard.js';
+import { getRateLimitsSnapshot } from '../services/accountService.js';
 import { definedFields } from '../utils/compact.js';
 import { PACKAGE_NAME, PACKAGE_VERSION } from '../version.js';
+import { runInstallSkill } from './commands/lifecycle.js';
 
 const NPM_REGISTRY_LATEST_URL = `https://registry.npmjs.org/${encodeURIComponent(PACKAGE_NAME)}/latest`;
 const MAX_UPDATE_BYTES = 64 * 1024;
@@ -28,6 +31,8 @@ export interface UpdateCheckDeps {
   readonly dnsResolver?: DnsResolver;
   readonly fetchFn?: FetchFn;
   readonly hubDeps?: HubClientDeps;
+  readonly ociDeps?: OciClientDeps;
+  readonly npxCacheDir?: string;
 }
 
 export interface UpdateCheckResult {
@@ -48,6 +53,15 @@ function compareSemver(a: string, b: string): number {
   return 0;
 }
 
+function parseVersionFromBody(bodyText: string): string | undefined {
+  try {
+    const parsed = JSON.parse(bodyText) as { readonly version?: unknown };
+    return typeof parsed.version === 'string' ? parsed.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseLatestVersionResponse(res: SafeFetchResult): UpdateCheckResult {
   if (res.status < 200 || res.status >= 300) {
     return {
@@ -57,8 +71,7 @@ function parseLatestVersionResponse(res: SafeFetchResult): UpdateCheckResult {
       skipped_reason: `http_${String(res.status)}`,
     };
   }
-  const parsed = JSON.parse(res.bodyText) as { readonly version?: unknown };
-  const latest = typeof parsed.version === 'string' ? parsed.version : PACKAGE_VERSION;
+  const latest = parseVersionFromBody(res.bodyText) ?? PACKAGE_VERSION;
   return {
     checked: true,
     current_version: PACKAGE_VERSION,
@@ -99,25 +112,44 @@ function isNodeVersionSupported(versionStr: string): boolean {
   return compareSemver(versionStr.replace(/^v/, ''), '20.19.0') >= 0;
 }
 
-async function runLiveHubCheck(
-  env: NodeJS.ProcessEnv,
-  deps: UpdateCheckDeps
-): Promise<{ readonly hub_reachable: boolean; readonly error?: string }> {
+interface LiveProbeResult {
+  readonly hub_reachable: boolean;
+  readonly oci_reachable?: boolean;
+  readonly rate_limits?: Record<string, unknown>;
+  readonly error?: string;
+}
+
+async function probeOciRegistry(ctx: ReturnType<typeof createServiceContext>): Promise<boolean> {
   try {
-    const runtime = loadRuntimeConfig(env);
-    const ctx = createServiceContext({ runtime, ...definedFields({ hubDeps: deps.hubDeps }) });
-    await ctx
-      .getBundle()
-      .hub.get(HubEndpoints.searchPublic(), { query: { query: 'alpine', page_size: 1 } });
-    return { hub_reachable: true };
-  } catch (err) {
-    return { hub_reachable: false, error: redactErrorMessage(err) };
+    await ctx.getBundle().oci.headManifest('library', 'alpine', 'latest');
+    return true;
+  } catch {
+    return false;
   }
 }
 
-function assertInventoryModeIfSet(env: NodeJS.ProcessEnv): void {
-  const invFile = env['DOCKERHUB_INVENTORY_FILE']?.trim();
-  if (invFile) assertSafeRegularFile(invFile, { requireMode0600: true });
+async function runLiveHubCheck(
+  env: NodeJS.ProcessEnv,
+  deps: UpdateCheckDeps
+): Promise<LiveProbeResult> {
+  try {
+    const runtime = loadRuntimeConfig(env);
+    const ctx = createServiceContext({
+      runtime,
+      ...definedFields({ hubDeps: deps.hubDeps, ociDeps: deps.ociDeps }),
+    });
+    await ctx
+      .getBundle()
+      .hub.get(HubEndpoints.searchPublic(), { query: { query: 'alpine', page_size: 1 } });
+    const ociReachable = await probeOciRegistry(ctx);
+    return {
+      hub_reachable: true,
+      oci_reachable: ociReachable,
+      rate_limits: getRateLimitsSnapshot(ctx) as unknown as Record<string, unknown>,
+    };
+  } catch (err) {
+    return { hub_reachable: false, error: redactErrorMessage(err) };
+  }
 }
 
 async function runOptionalLiveChecks(
@@ -132,9 +164,7 @@ async function runOptionalLiveChecks(
   return definedFields({ live_hub: liveHub, update_check: updateCheck });
 }
 
-function isHubCheckHealthy(extras: {
-  readonly live_hub?: { readonly hub_reachable: boolean };
-}): boolean {
+function isHubCheckHealthy(extras: { readonly live_hub?: LiveProbeResult }): boolean {
   return extras.live_hub ? extras.live_hub.hub_reachable : true;
 }
 
@@ -145,7 +175,6 @@ export async function runDoctorCommand(
 ) {
   const runtime = loadRuntimeConfig(env);
   const offline = Boolean(options.offline) || runtime.offline;
-  assertInventoryModeIfSet(env);
   const liveExtras = await runOptionalLiveChecks(Boolean(options.live), offline, env, deps);
   const nodeOk = isNodeVersionSupported(process.version);
   return {
@@ -163,28 +192,73 @@ export async function runDoctorCommand(
   };
 }
 
+function purgeNpxCache(
+  cacheDir: string,
+  dryRun: boolean
+): {
+  readonly cache_existed: boolean;
+  readonly cache_cleaned: boolean;
+} {
+  const existed = fs.existsSync(cacheDir);
+  if (!existed || dryRun) {
+    return { cache_existed: existed, cache_cleaned: false };
+  }
+  fs.rmSync(cacheDir, { recursive: true, force: true });
+  return { cache_existed: true, cache_cleaned: true };
+}
+
+function maybeSyncSkill(options: {
+  readonly syncSkill?: boolean;
+  readonly target?: string;
+  readonly dryRun?: boolean;
+}) {
+  if (!options.syncSkill) return undefined;
+  return runInstallSkill(
+    definedFields({
+      target: options.target,
+      dryRun: options.dryRun,
+    })
+  );
+}
+
+async function resolveUpgradeUpdate(cacheOnly: boolean, offline: boolean, deps: UpdateCheckDeps) {
+  if (cacheOnly) {
+    return {
+      checked: false,
+      current_version: PACKAGE_VERSION,
+      update_available: false,
+      skipped_reason: 'cache_only',
+    };
+  }
+  return checkNpmLatestVersion({ ...deps, offline });
+}
+
 export async function runUpgradeCommand(
-  options: { readonly dryRun?: boolean; readonly offline?: boolean; readonly cacheOnly?: boolean },
+  options: {
+    readonly dryRun?: boolean;
+    readonly offline?: boolean;
+    readonly cacheOnly?: boolean;
+    readonly syncSkill?: boolean;
+    readonly target?: string;
+  },
   env: NodeJS.ProcessEnv = process.env,
   deps: UpdateCheckDeps = {}
 ) {
   const offline = options.offline === true || env['DOCKERHUB_OFFLINE'] === 'true';
-  const npxCacheDir = path.join(os.homedir(), '.npm', '_npx');
-  const update = options.cacheOnly
-    ? {
-        checked: false,
-        current_version: PACKAGE_VERSION,
-        update_available: false,
-        skipped_reason: 'cache_only',
-      }
-    : await checkNpmLatestVersion({ ...deps, offline });
+  const dryRun = options.dryRun === true;
+  const npxCacheDir = deps.npxCacheDir ?? path.join(os.homedir(), '.npm', '_npx');
+  const cacheResult = purgeNpxCache(npxCacheDir, dryRun);
+  const skillSync = maybeSyncSkill(options);
+  const update = await resolveUpgradeUpdate(options.cacheOnly === true, offline, deps);
   return {
     ok: true,
     package: PACKAGE_NAME,
-    dry_run: options.dryRun === true,
+    dry_run: dryRun,
     cache_only: options.cacheOnly === true,
     npx_cache_dir: npxCacheDir,
+    ...cacheResult,
     recommended_command: `npx --yes ${PACKAGE_NAME}@latest --version`,
     update,
+    ...definedFields({ skill_sync: skillSync }),
   };
 }

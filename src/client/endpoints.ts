@@ -4,11 +4,13 @@
 import { securityError } from '../security/errors.js';
 import {
   validateDigest,
+  validateGroupId,
   validateNamespace,
   validateReference,
   validateRepository,
   validateTag,
   validateUuid,
+  validateWebhookSlug,
 } from '../security/validators.js';
 
 export const HUB_API_BASE_URL = 'https://hub.docker.com';
@@ -54,9 +56,9 @@ export const HubEndpoints = {
   webhooks: (ns: string, repo: string): string =>
     `/v2/repositories/${enc(validateNamespace(ns))}/${enc(validateRepository(repo))}/webhooks`,
   webhook: (ns: string, repo: string, slug: string): string =>
-    `/v2/repositories/${enc(validateNamespace(ns))}/${enc(validateRepository(repo))}/webhooks/${enc(slug)}`,
+    `/v2/repositories/${enc(validateNamespace(ns))}/${enc(validateRepository(repo))}/webhooks/${enc(validateWebhookSlug(slug))}`,
   webhookHistory: (ns: string, repo: string, slug: string): string =>
-    `/v2/repositories/${enc(validateNamespace(ns))}/${enc(validateRepository(repo))}/webhooks/${enc(slug)}/history`,
+    `/v2/repositories/${enc(validateNamespace(ns))}/${enc(validateRepository(repo))}/webhooks/${enc(validateWebhookSlug(slug))}/history`,
   accessTokens: (): string => '/v2/access-tokens',
   accessToken: (uuid: string): string => `/v2/access-tokens/${enc(validateUuid(uuid))}`,
   orgAccessTokens: (org: string): string => `/v2/orgs/${enc(validateNamespace(org))}/access-tokens`,
@@ -67,7 +69,7 @@ export const HubEndpoints = {
   repoGroups: (ns: string, repo: string): string =>
     `/v2/repositories/${enc(validateNamespace(ns))}/${enc(validateRepository(repo))}/groups`,
   repoGroup: (ns: string, repo: string, groupId: number): string =>
-    `/v2/repositories/${enc(validateNamespace(ns))}/${enc(validateRepository(repo))}/groups/${String(groupId)}`,
+    `/v2/repositories/${enc(validateNamespace(ns))}/${enc(validateRepository(repo))}/groups/${String(validateGroupId(groupId))}`,
   auditLogs: (account: string): string => `/v2/auditlogs/${enc(validateNamespace(account))}`,
 } as const;
 

@@ -45,8 +45,52 @@ export interface SuccessEnvelopeInput {
   readonly maxBytes?: number;
 }
 
-function toJsonSafe(value: unknown): unknown {
-  return JSON.parse(JSON.stringify(value ?? null)) as unknown;
+function makeTruncatedEnvelope(
+  base: ToolOutputEnvelope,
+  preview: string,
+  originalBytes: number,
+  includeRateLimit: boolean
+): ToolOutputEnvelope {
+  return {
+    ok: base.ok,
+    account: base.account,
+    data: { truncated_preview: preview, original_bytes: originalBytes },
+    ...definedFields({
+      error: base.error,
+      rate_limit: includeRateLimit ? base.rate_limit : undefined,
+    }),
+    meta: { duration_ms: base.meta.duration_ms, truncated: true },
+  };
+}
+
+function safeSliceNoSurrogate(text: string, len: number): string {
+  if (len <= 0) return '';
+  const code = text.charCodeAt(len - 1);
+  const adjusted = code >= 0xd800 && code <= 0xdbff ? len - 1 : len;
+  return text.slice(0, adjusted);
+}
+
+function findMaxPreviewLen(
+  base: ToolOutputEnvelope,
+  fullText: string,
+  maxBytes: number,
+  includeRateLimit: boolean
+): number {
+  const originalBytes = Buffer.byteLength(fullText, 'utf8');
+  let lo = 0;
+  let hi = Math.min(fullText.length, maxBytes);
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = makeTruncatedEnvelope(
+      base,
+      safeSliceNoSurrogate(fullText, mid),
+      originalBytes,
+      includeRateLimit
+    );
+    if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
 }
 
 function buildCompactEnvelope(
@@ -54,32 +98,38 @@ function buildCompactEnvelope(
   maxBytes: number
 ): { readonly envelope: ToolOutputEnvelope; readonly text: string } {
   const fullText = JSON.stringify(base);
-  if (Buffer.byteLength(fullText, 'utf8') <= maxBytes) {
+  const originalBytes = Buffer.byteLength(fullText, 'utf8');
+  if (originalBytes <= maxBytes) {
     return { envelope: base, text: fullText };
   }
-  const preview = fullText.slice(0, Math.max(256, maxBytes - 512));
-  const truncatedEnvelope: ToolOutputEnvelope = {
-    ok: base.ok,
-    account: base.account,
-    data: { truncated_preview: preview, original_bytes: Buffer.byteLength(fullText, 'utf8') },
-    ...definedFields({ error: base.error, rate_limit: base.rate_limit }),
-    meta: { duration_ms: base.meta.duration_ms, truncated: true },
-  };
+  const emptyWithRl = makeTruncatedEnvelope(base, '', originalBytes, true);
+  const keepRl = Buffer.byteLength(JSON.stringify(emptyWithRl), 'utf8') <= maxBytes;
+  const bestLen = findMaxPreviewLen(base, fullText, maxBytes, keepRl);
+  const truncatedEnvelope = makeTruncatedEnvelope(
+    base,
+    safeSliceNoSurrogate(fullText, bestLen),
+    originalBytes,
+    keepRl
+  );
   return { envelope: truncatedEnvelope, text: JSON.stringify(truncatedEnvelope) };
 }
 
-export function buildSuccessToolResult(input: SuccessEnvelopeInput): DualToolResult {
-  const safeData = redactValue(toJsonSafe(input.data));
+function buildInitialEnvelope(input: SuccessEnvelopeInput): ToolOutputEnvelope {
+  const safeData = redactValue(input.data === undefined ? null : input.data);
   const safeRate = input.rateLimit
-    ? (redactValue(toJsonSafe(input.rateLimit)) as Record<string, unknown>)
+    ? redactValue<Record<string, unknown>>(input.rateLimit)
     : undefined;
-  const envelope: ToolOutputEnvelope = {
+  return {
     ok: input.ok ?? true,
     account: input.account,
     data: safeData,
     ...definedFields({ rate_limit: safeRate }),
     meta: { duration_ms: Math.max(0, Math.round(input.durationMs)), truncated: false },
   };
+}
+
+export function buildSuccessToolResult(input: SuccessEnvelopeInput): DualToolResult {
+  const envelope = buildInitialEnvelope(input);
   const compact = buildCompactEnvelope(envelope, input.maxBytes ?? MAX_ENVELOPE_BYTES);
   return {
     content: [{ type: 'text', text: compact.text }],

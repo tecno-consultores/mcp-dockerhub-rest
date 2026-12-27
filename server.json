@@ -3,7 +3,7 @@
   "name": "io.github.tecno-consultores/mcp-dockerhub-rest",
   "title": "Docker Hub MCP (Zero-Trust Registry & Safe Mode)",
   "description": "Zero-trust MCP server for Docker Hub API v2 & OCI Registry v2 with Safe Mode pruning & SARIF.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "websiteUrl": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
   "repository": {
     "url": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
@@ -13,7 +13,7 @@
     {
       "registryType": "npm",
       "identifier": "@sinfallas/mcp-dockerhub-rest",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "transport": {
         "type": "stdio"
       },
@@ -61,10 +61,16 @@
         },
         {
           "name": "DOCKERHUB_ALLOW_WRITES",
-          "description": "Global mutation gate (false by default; also requires per-account allow_writes: true)",
+          "description": "Global mutation gate (false by default; single-account env enables writes automatically, multi-account also requires per-account allow_writes: true)",
           "isRequired": false,
           "isSecret": false,
           "default": "false"
+        },
+        {
+          "name": "DOCKERHUB_DATA_DIR",
+          "description": "Explicit base directory confining SARIF/snapshot/baseline file I/O (required fail-closed over Streamable HTTP)",
+          "isRequired": false,
+          "isSecret": false
         }
       ]
     }

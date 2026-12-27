@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import { HubEndpoints } from '../client/endpoints.js';
+import { validationError } from '../security/errors.js';
+import { sanitizePromptText } from '../security/validators.js';
 import { definedFields } from '../utils/compact.js';
 import type { ServiceContext } from './types.js';
 
@@ -20,6 +22,19 @@ interface RawSearchResult {
   readonly pull_count?: number;
   readonly is_official?: boolean;
   readonly is_automated?: boolean;
+}
+
+function sanitizeSearchItem(item: RawSearchResult): RawSearchResult {
+  return {
+    ...item,
+    repo_name: sanitizePromptText(item.repo_name, 256),
+    ...definedFields({
+      short_description:
+        item.short_description !== undefined
+          ? sanitizePromptText(item.short_description, 512)
+          : undefined,
+    }),
+  };
 }
 
 export function getWhoami(ctx: ServiceContext, accountId?: string) {
@@ -56,11 +71,15 @@ export function listConfiguredAccounts(ctx: ServiceContext) {
 }
 
 export async function searchPublicRepositories(ctx: ServiceContext, input: SearchPublicInput) {
+  const query = input.query.trim();
+  if (!query || query.length > 200) {
+    throw validationError('Search query must be between 1 and 200 characters.');
+  }
   const { hub } = ctx.getBundle(input.account);
   const page = await hub.paginate<RawSearchResult>(HubEndpoints.searchPublic(), {
     limit: input.limit ?? 25,
     query: {
-      query: input.query,
+      query,
       ...definedFields({
         is_official: input.isOfficial,
         is_automated: input.isAutomated,
@@ -68,7 +87,7 @@ export async function searchPublicRepositories(ctx: ServiceContext, input: Searc
     },
   });
   return {
-    items: page.items,
+    items: page.items.map(sanitizeSearchItem),
     total_count: page.totalCount,
     truncated: page.truncated,
     ...definedFields({ next_page: page.nextPage }),

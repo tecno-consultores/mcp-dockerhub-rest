@@ -16,6 +16,17 @@ const SENSITIVE_KEYS = new Set<string>([
   'jwt',
   'private_key',
   'passphrase',
+  'api_key',
+  'apikey',
+  'x-api-key',
+  'cookie',
+  'set-cookie',
+  'client_secret',
+  'signing_secret',
+  'plan_signing_secret',
+  'npm_token',
+  'mcp_http_token',
+  'mcp_github_token',
 ]);
 
 const DOCKER_PAT_RE = /dckr_pat_[A-Za-z0-9_-]+/g;

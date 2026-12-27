@@ -8,6 +8,29 @@ import { securityError } from './errors.js';
 
 const DEFAULT_MAX_BYTES = 1_048_576;
 
+const FORBIDDEN_CLEARTEXT_KEYS = new Set<string>([
+  'token',
+  'pat',
+  'oat',
+  'password',
+  'secret',
+  'access_token',
+  'refresh_token',
+  'private_key',
+  'passphrase',
+  'authorization',
+  'webhook_secret',
+  'jwt',
+  'api_key',
+  'client_secret',
+]);
+
+const CLEARTEXT_VALUE_PATTERNS: readonly RegExp[] = [
+  /\bdckr_pat_[A-Za-z0-9_-]+/,
+  /\bdckr_oat_[A-Za-z0-9_-]+/,
+  /\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/,
+];
+
 export interface SafeFileOptions {
   readonly requireMode0600?: boolean;
   readonly maxBytes?: number;
@@ -100,11 +123,7 @@ function assertWritableTargetSafe(resolved: string): void {
   }
 }
 
-export function writeAtomicFile0600(filePath: string, content: string): string {
-  const resolved = path.resolve(filePath);
-  assertWritableTargetSafe(resolved);
-  const nonce = crypto.randomBytes(8).toString('hex');
-  const tmpPath = path.join(path.dirname(resolved), `.${path.basename(resolved)}.${nonce}.tmp`);
+function writeTmpAndSync(tmpPath: string, content: string): void {
   const flags =
     fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW;
   const fd = fs.openSync(tmpPath, flags, 0o600);
@@ -114,8 +133,21 @@ export function writeAtomicFile0600(filePath: string, content: string): string {
   } finally {
     fs.closeSync(fd);
   }
-  fs.chmodSync(tmpPath, 0o600);
-  fs.renameSync(tmpPath, resolved);
+}
+
+export function writeAtomicFile0600(filePath: string, content: string): string {
+  const resolved = path.resolve(filePath);
+  assertWritableTargetSafe(resolved);
+  const nonce = crypto.randomBytes(8).toString('hex');
+  const tmpPath = path.join(path.dirname(resolved), `.${path.basename(resolved)}.${nonce}.tmp`);
+  try {
+    writeTmpAndSync(tmpPath, content);
+    fs.chmodSync(tmpPath, 0o600);
+    fs.renameSync(tmpPath, resolved);
+  } catch (err) {
+    fs.rmSync(tmpPath, { force: true });
+    throw err;
+  }
   return resolved;
 }
 
@@ -133,4 +165,39 @@ export function appendSecureFile0600(filePath: string, line: string): string {
     fs.closeSync(fd);
   }
   return resolved;
+}
+
+function assertStringCleartextFree(val: string, pathLabel: string): void {
+  if (CLEARTEXT_VALUE_PATTERNS.some((pattern) => pattern.test(val))) {
+    throw securityError(
+      'SECRET_IN_CLEARTEXT',
+      `Cleartext credential value is forbidden at ${pathLabel}; use *_env references only.`
+    );
+  }
+}
+
+function assertObjectCleartextFree(obj: Record<string, unknown>, pathLabel: string): void {
+  for (const [key, val] of Object.entries(obj)) {
+    if (FORBIDDEN_CLEARTEXT_KEYS.has(key.toLowerCase())) {
+      throw securityError(
+        'SECRET_IN_CLEARTEXT',
+        `Cleartext secret field "${key}" is forbidden at ${pathLabel}; use *_env references only.`
+      );
+    }
+    assertNoCleartextSecrets(val, `${pathLabel}.${key}`);
+  }
+}
+
+export function assertNoCleartextSecrets(node: unknown, pathLabel: string): void {
+  if (typeof node === 'string') {
+    assertStringCleartextFree(node, pathLabel);
+    return;
+  }
+  if (Array.isArray(node)) {
+    node.forEach((item, idx) => assertNoCleartextSecrets(item, `${pathLabel}[${String(idx)}]`));
+    return;
+  }
+  if (typeof node === 'object' && node !== null) {
+    assertObjectCleartextFree(node as Record<string, unknown>, pathLabel);
+  }
 }

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Tecno Consultores
 
+import { parseCommaList } from '../../config/env.js';
 import { validationError } from '../../security/errors.js';
 import { readSecureFileUtf8 } from '../../security/fileGuard.js';
-import type { SignedSafePlan } from '../../security/safeMode.js';
 import { validateDigest, validateRepoSlug } from '../../security/validators.js';
 import { exportComplianceSarif } from '../../services/complianceService.js';
-import { getImmutableTags, updateImmutableTags } from '../../services/immutableService.js';
+import {
+  getImmutableTags,
+  updateImmutableTags,
+  verifyImmutableTags,
+} from '../../services/immutableService.js';
 import { auditSecurityPosture, verifyOps11xDigest } from '../../services/postureService.js';
 import { planPruneTags } from '../../services/pruneService.js';
 import {
@@ -17,7 +21,7 @@ import {
   setRepositoryPrivacy,
   updateRepository,
 } from '../../services/repoService.js';
-import { executeSafePlan } from '../../services/safePlanExecutor.js';
+import { executePortableSafePlan } from '../../services/safePlanExecutor.js';
 import {
   compareTags,
   getTag,
@@ -41,6 +45,15 @@ function requirePositional(positionals: readonly string[], index: number, label:
   const value = positionals[index]?.trim();
   if (!value) throw validationError(`Missing required argument <${label}>.`);
   return value;
+}
+
+function parsePlanFileJson(filePath: string): unknown {
+  const raw = readSecureFileUtf8(filePath, { requireMode0600: true });
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    throw validationError(`Safe Mode plan file "${filePath}" does not contain valid JSON.`);
+  }
 }
 
 const REPO_ACTIONS: Readonly<Record<string, ActionHandler>> = {
@@ -111,6 +124,38 @@ export async function runRepoCommand(
   return handler(positionals, flags, ctx);
 }
 
+function runImmutableTagAction(
+  namespace: string,
+  repository: string,
+  flags: CliFlags,
+  ctx: ServiceContext
+): Promise<unknown> {
+  const rulesRaw = getStringFlag(flags, 'rules');
+  const account = getStringFlag(flags, 'account');
+  const disable = getBoolFlag(flags, 'disable');
+  const verify = getBoolFlag(flags, 'verify');
+  const rules = parseCommaList(rulesRaw);
+  if (verify) {
+    if (rules.length === 0) throw validationError('tag immutable --verify requires --rules <csv>.');
+    return verifyImmutableTags(ctx, {
+      namespace,
+      repository,
+      rules,
+      ...definedFields({ account }),
+    });
+  }
+  if (!rulesRaw && !disable) {
+    return getImmutableTags(ctx, namespace, repository, account);
+  }
+  return updateImmutableTags(ctx, {
+    namespace,
+    repository,
+    enabled: !disable,
+    rules,
+    ...definedFields({ account }),
+  });
+}
+
 const TAG_ACTIONS: Readonly<Record<string, ActionHandler>> = {
   ls: (pos, flags, ctx) => {
     const { namespace, repository } = validateRepoSlug(requirePositional(pos, 1, 'ns/repo'));
@@ -158,25 +203,16 @@ const TAG_ACTIONS: Readonly<Record<string, ActionHandler>> = {
       namespace,
       repository,
       tag: requirePositional(pos, 2, 'tag'),
+      allowDeleteLatest: getBoolFlag(flags, 'allow-delete-latest'),
+      allowDeleteSemver: getBoolFlag(flags, 'allow-delete-semver'),
+      allowDeleteNMinus1: getBoolFlag(flags, 'allow-delete-n-minus-1'),
+      allowProtectedRepoPrune: getBoolFlag(flags, 'allow-protected-repo-prune'),
       ...definedFields({ account: getStringFlag(flags, 'account') }),
     });
   },
   immutable: (pos, flags, ctx) => {
     const { namespace, repository } = validateRepoSlug(requirePositional(pos, 1, 'ns/repo'));
-    const rulesRaw = getStringFlag(flags, 'rules');
-    const account = getStringFlag(flags, 'account');
-    if (!rulesRaw) return getImmutableTags(ctx, namespace, repository, account);
-    const rules = rulesRaw
-      .split(',')
-      .map((r) => r.trim())
-      .filter(Boolean);
-    return updateImmutableTags(ctx, {
-      namespace,
-      repository,
-      enabled: !getBoolFlag(flags, 'disable'),
-      rules,
-      ...definedFields({ account }),
-    });
+    return runImmutableTagAction(namespace, repository, flags, ctx);
   },
 };
 
@@ -191,6 +227,31 @@ export async function runTagCommand(
   return handler(positionals, flags, ctx);
 }
 
+async function executePlanFile(
+  planFilePath: string,
+  account: string | undefined,
+  ctx: ServiceContext
+): Promise<{ readonly data: unknown; readonly exitCode: 0 | 5 }> {
+  const plan = parsePlanFileJson(planFilePath);
+  const res = await executePortableSafePlan(ctx, {
+    plan,
+    ...definedFields({ account }),
+  });
+  return { data: res, exitCode: res.partial_failure ? 5 : 0 };
+}
+
+export async function runPlanCommand(
+  positionals: readonly string[],
+  flags: CliFlags,
+  ctx: ServiceContext
+): Promise<{ readonly data: unknown; readonly exitCode: 0 | 5 }> {
+  const action = requirePositional(positionals, 0, 'execute');
+  if (action !== 'execute')
+    throw validationError(`Unknown plan action "${action}". Expected execute.`);
+  const filePath = requirePositional(positionals, 1, 'plan-file');
+  return executePlanFile(filePath, getStringFlag(flags, 'account'), ctx);
+}
+
 export async function runPruneCommand(
   positionals: readonly string[],
   flags: CliFlags,
@@ -199,20 +260,16 @@ export async function runPruneCommand(
   const account = getStringFlag(flags, 'account');
   const executePath = getStringFlag(flags, 'execute');
   if (executePath) {
-    const plan = JSON.parse(
-      readSecureFileUtf8(executePath, { requireMode0600: true })
-    ) as SignedSafePlan;
-    const res = await executeSafePlan(ctx, {
-      planId: plan.plan_id,
-      signature: plan.signature,
-      ...definedFields({ account }),
-    });
-    return { data: res, exitCode: res.partial_failure ? 5 : 0 };
+    return executePlanFile(executePath, account, ctx);
   }
   const { namespace, repository } = validateRepoSlug(requirePositional(positionals, 0, 'ns/repo'));
   const plan = await planPruneTags(ctx, {
     namespace,
     repository,
+    protectLatest: !getBoolFlag(flags, 'no-protect-latest'),
+    protectSemver: !getBoolFlag(flags, 'no-protect-semver'),
+    protectNMinus1: !getBoolFlag(flags, 'no-protect-n-minus-1'),
+    allowProtectedRepoPrune: getBoolFlag(flags, 'allow-protected-repo-prune'),
     ...definedFields({
       account,
       keepLast: getNumberFlag(flags, 'keep-last'),
@@ -237,21 +294,36 @@ function parseOps11xRef(ref: string): {
   return { namespace, repository, targetDigest: validateDigest(ref.slice(atIdx + 1)) };
 }
 
+function exitCodeFromFailCount(failCount: number): 0 | 5 {
+  return failCount > 0 ? 5 : 0;
+}
+
+async function runOps11xVerifyAudit(
+  opsRef: string,
+  flags: CliFlags,
+  ctx: ServiceContext
+): Promise<{ readonly data: unknown; readonly exitCode: 0 | 5 }> {
+  const requiredPlatforms = parseCommaList(getStringFlag(flags, 'required-platforms'));
+  const verify = await verifyOps11xDigest(ctx, {
+    ...parseOps11xRef(opsRef),
+    ...definedFields({
+      account: getStringFlag(flags, 'account'),
+      rollbackDigest: getStringFlag(flags, 'rollback-digest'),
+      requiredPlatforms: requiredPlatforms.length > 0 ? requiredPlatforms : undefined,
+    }),
+  });
+  return { data: verify, exitCode: verify.gate_passed ? 0 : 5 };
+}
+
 export async function runAuditCommand(
   positionals: readonly string[],
   flags: CliFlags,
   ctx: ServiceContext
 ): Promise<{ readonly data: unknown; readonly exitCode: 0 | 5 }> {
-  const account = getStringFlag(flags, 'account');
   const opsRef = getStringFlag(flags, 'ops11x-ref');
-  if (opsRef) {
-    const verify = await verifyOps11xDigest(ctx, {
-      ...parseOps11xRef(opsRef),
-      ...definedFields({ account }),
-    });
-    return { data: verify, exitCode: verify.gate_passed ? 0 : 5 };
-  }
+  if (opsRef) return runOps11xVerifyAudit(opsRef, flags, ctx);
   const namespace = requirePositional(positionals, 0, 'namespace');
+  const account = getStringFlag(flags, 'account');
   const repository = getStringFlag(flags, 'repo');
   const sarifOut = getStringFlag(flags, 'sarif');
   if (sarifOut) {
@@ -260,13 +332,18 @@ export async function runAuditCommand(
       outputPath: sarifOut,
       ...definedFields({ account, repository }),
     });
-    return { data: exported, exitCode: 0 };
+    return { data: exported, exitCode: exitCodeFromFailCount(exported.summary.fail) };
   }
   const audit = await auditSecurityPosture(ctx, {
     namespace,
-    ...definedFields({ account, repository }),
+    ...definedFields({
+      account,
+      repository,
+      baselineFile: getStringFlag(flags, 'baseline'),
+      ed25519PublicKeyFile: getStringFlag(flags, 'public-key'),
+    }),
   });
-  return { data: audit, exitCode: audit.summary.fail > 0 ? 5 : 0 };
+  return { data: audit, exitCode: exitCodeFromFailCount(audit.summary.fail) };
 }
 
 export async function runExportComplianceCommand(
