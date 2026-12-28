@@ -183,5 +183,12 @@ describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowl
     expect(pubScript).not.toContain('source "${REPO_ROOT}/.env"');
     expect(pubScript).not.toContain('--no-git-checks');
     expect(pubScript).toContain('load_env_file_safe');
+
+    const smokeScript = fs.readFileSync(
+      path.join(REPO_ROOT, 'scripts/smoke-npmjs-install.sh'),
+      'utf8'
+    );
+    expect(smokeScript).toContain('execFileSync("pnpm", ["add", "--ignore-scripts"');
+    expect(smokeScript).not.toContain('execFileSync("npm", ["install"');
   });
 });

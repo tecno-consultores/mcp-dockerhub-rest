@@ -81,11 +81,17 @@ if (localTgz) {
 } else {
   tempStageDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-dh-smoke-npm-"));
   fs.writeFileSync(path.join(tempStageDir, "package.json"), JSON.stringify({ name: "smoke-runner", private: true }));
-  execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", pkg], {
+  execFileSync("pnpm", ["add", "--ignore-scripts", pkg], {
     cwd: tempStageDir,
     stdio: "pipe",
     timeout: 120_000,
-    env: { ...process.env, HOME: "/tmp", NPM_CONFIG_CACHE: "/tmp/.npm" },
+    env: {
+      ...process.env,
+      HOME: "/tmp",
+      PNPM_HOME: "/tmp/.pnpm",
+      pnpm_config_store_dir: "/tmp/.pnpm-store",
+      pnpm_config_manage_package_manager_versions: "false",
+    },
   });
   const installedPkgDir = path.join(tempStageDir, "node_modules", "@sinfallas", "mcp-dockerhub-rest");
   verifyPackageContents(installedPkgDir);
