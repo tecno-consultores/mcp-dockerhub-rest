@@ -8,6 +8,7 @@
     "configFile": "vitest.stryker.config.ts"
   },
   "mutate": [
+    "src/security/errors.ts",
     "src/security/fileGuard.ts",
     "src/security/validators.ts",
     "src/security/redactor.ts",
@@ -19,15 +20,20 @@
     "src/security/safeMode.ts",
     "src/security/auditLog.ts",
     "src/config/env.ts",
+    "src/config/inventory.ts",
     "src/client/endpoints.ts",
     "src/client/circuitBreaker.ts",
     "src/client/rateLimiter.ts",
     "src/services/pruneService.ts",
     "src/services/safePlanExecutor.ts",
     "src/services/snapshotHelper.ts",
+    "src/services/webhookService.ts",
+    "src/services/postureRules.ts",
+    "src/services/postureService.ts",
     "src/http/auth.ts",
     "src/http/middleware.ts",
     "src/http/metrics.ts",
+    "src/http/streamableServer.ts",
     "src/mcp/outputEnvelope.ts"
   ],
   "incremental": true,

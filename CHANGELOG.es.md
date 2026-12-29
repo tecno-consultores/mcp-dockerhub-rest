@@ -7,8 +7,22 @@ Todos los cambios notables de `@sinfallas/mcp-dockerhub-rest` se documentan en e
 
 ## [Unreleased]
 
+### Seguridad
+- **Orden de Guardrails en Safe Mode Portable (`executePortableSafePlan`):** Verificación no destructiva de firma HMAC, TTL y anti-replay ANTES de ejecutar `enforceActionGuardrails` sobre el plan verificado (cerrando bypass por suplantación de `action` en planes en memoria y aplicando `D1` sobre cada `target.id` en `delete_repository`).
+- **Aplicación de Scope `dockerhub:read` en Streamable HTTP:** Rechazo con `403 Forbidden` en `POST /mcp` para principales con solo `dockerhub:metrics` o sin scopes.
+- **Ciclo de Vida de Streams Anti-SSRF y Egress Offline en Webhooks:** Se mantiene `undici.Agent` activo hasta consumir/cancelar el cuerpo (evitando bloqueos de streaming y fugas en redirecciones/cuerpos sobredimensionados) y se verifica `OFFLINE_MODE_ACTIVE` antes de resolver DNS en `createWebhook`.
+- **Endurecimiento contra Symlinks Colgantes y Pre-`mkdirSync`:** Validación de ancestros symlink antes de `mkdirSync` en `fileGuard.ts` y sustitución de `fs.existsSync` por `lstatSync` en `fileGuard.ts`, `pathConfinement.ts` y `safePlanJournal.ts` para fallar cerrado con `FILE_PERMISSION_ERROR`.
+- **Redacción y Tope de Envelopes de Error:** Redacción de `account` y `hint` más límite `<= maxBytes` en `buildErrorToolResult`.
+- **Scripts Rule Zero y Guardas de Publicación:** Ejecución obligatoria de Guarda `G2` (`qa.sh pack`) también en publicación real y allowlist estricta `NPM_TOKEN`/`MCP_GITHUB_TOKEN` en `scripts/publicar-mcp.sh`; eliminación del bypass `MCP_DOCKERHUB_SKIP_TRIVY`, validación recursiva/symlink en `scripts/verificar-secretos.sh`, y endurecimiento `read_only`/`init`/`flock`/límites/enmascaramiento `.env*` en `docker-compose.qa.yml` y `scripts/*.sh`.
+
+### Corregido
+- Alineación de hidratación y límites de paginación entre `diffNamespaceState` y `auditSecurityPosture` (`SNAPSHOT_REPO_LIMIT`/`SNAPSHOT_TAG_LIMIT`) eliminando falsos positivos de drift `HUB-SEC-016`, y normalización de tokens OAT (`id`/`label`/`resources`/`last_used_at`) en `tokenOrgService.ts`.
+
+### Añadido
+- Suite determinista L14 Property-Based, Metamórfica, Stateful MBT y Fuzzing Acotado (`tests/unit/propertyAndFuzz.test.ts`), pruebas de endurecimiento Ronda 1 (`tests/unit/convergenceHardeningR1.test.ts`), aserciones de contrato MCP `outputSchema`/annotations/redacción de webhooks y cobertura ampliada de mutación Stryker (`27` módulos críticos).
+
 ### Planificado
-- Repositorio dedicado de laboratorio offline `mcp-dockerhub-lab` (`QA-LAB-11X-STD`) y publicación en el portal `docs-11x`.
+- Publicación soberana en vivo de `v1.1.0` en `npmjs.org` / Official MCP Registry y entrega documental en `docs-11x`.
 
 ## [1.1.0] - 2026-12-27
 

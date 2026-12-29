@@ -3,7 +3,7 @@
 
 import { z } from 'zod';
 import { DockerHubError } from '../security/errors.js';
-import { redactErrorMessage, redactValue } from '../security/redactor.js';
+import { redactErrorMessage, redactString, redactValue } from '../security/redactor.js';
 import { definedFields } from '../utils/compact.js';
 
 export const MAX_ENVELOPE_BYTES = 16_384;
@@ -138,27 +138,60 @@ export function buildSuccessToolResult(input: SuccessEnvelopeInput): DualToolRes
   };
 }
 
+function capErrorString(raw: string, maxChars: number): string {
+  return raw.length > maxChars ? `${raw.slice(0, maxChars)}...` : raw;
+}
+
+function capErrorEnvelope(
+  envelope: ToolOutputEnvelope,
+  maxBytes: number
+): { readonly envelope: ToolOutputEnvelope; readonly text: string } {
+  const full = JSON.stringify(envelope);
+  if (Buffer.byteLength(full, 'utf8') <= maxBytes) return { envelope, text: full };
+  const errObj = envelope.error!;
+  const bounded: ToolOutputEnvelope = {
+    ...envelope,
+    account: capErrorString(envelope.account, 128),
+    error: {
+      code: errObj.code,
+      message: capErrorString(errObj.message, 512),
+      retryable: errObj.retryable,
+      ...definedFields({ hint: errObj.hint ? capErrorString(errObj.hint, 256) : undefined }),
+    },
+    meta: { ...envelope.meta, truncated: true },
+  };
+  return { envelope: bounded, text: JSON.stringify(bounded) };
+}
+
+function buildErrorDetail(err: unknown): NonNullable<ToolOutputEnvelope['error']> {
+  if (!(err instanceof DockerHubError)) {
+    return { code: 'INTERNAL_ERROR', message: redactErrorMessage(err), retryable: false };
+  }
+  const safeHint = err.hint ? redactString(err.hint) : undefined;
+  return {
+    code: err.code,
+    message: redactErrorMessage(err),
+    retryable: err.retryable,
+    ...definedFields({ hint: safeHint }),
+  };
+}
+
 export function buildErrorToolResult(
   err: unknown,
   account: string,
-  durationMs: number
+  durationMs: number,
+  maxBytes = MAX_ENVELOPE_BYTES
 ): DualToolResult {
-  const isKnown = err instanceof DockerHubError;
   const envelope: ToolOutputEnvelope = {
     ok: false,
-    account,
-    error: {
-      code: isKnown ? err.code : 'INTERNAL_ERROR',
-      message: redactErrorMessage(err),
-      retryable: isKnown ? err.retryable : false,
-      ...definedFields({ hint: isKnown ? err.hint : undefined }),
-    },
+    account: redactString(account),
+    error: buildErrorDetail(err),
     meta: { duration_ms: Math.max(0, Math.round(durationMs)), truncated: false },
   };
-  const text = JSON.stringify(envelope);
+  const compact = capErrorEnvelope(envelope, maxBytes);
   return {
-    content: [{ type: 'text', text }],
-    structuredContent: envelope,
+    content: [{ type: 'text', text: compact.text }],
+    structuredContent: compact.envelope,
     isError: true,
   };
 }

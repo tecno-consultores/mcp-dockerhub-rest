@@ -42,7 +42,62 @@ export interface ManageRepoGroupInput {
   readonly action: 'grant' | 'update' | 'remove';
 }
 
-function projectSafeToken(item: HubAccessTokenRecord) {
+interface RawOatResource {
+  readonly scopes?: readonly string[];
+}
+
+interface RawHubTokenRecord {
+  readonly uuid?: string;
+  readonly id?: string;
+  readonly token_label?: string;
+  readonly label?: string;
+  readonly scopes?: readonly string[];
+  readonly resources?: readonly RawOatResource[];
+  readonly is_active?: boolean;
+  readonly is_current_session?: boolean;
+  readonly created_at?: string;
+  readonly last_used?: string | null;
+  readonly last_used_at?: string | null;
+  readonly expires_at?: string | null;
+}
+
+function extractOatScopes(resources?: readonly RawOatResource[]): string[] {
+  if (!resources) return [];
+  return [...new Set(resources.flatMap((entry) => entry.scopes ?? []))];
+}
+
+function resolveOptionalTokenMeta(raw: RawHubTokenRecord) {
+  return definedFields({
+    is_current_session: raw.is_current_session,
+    created_at: raw.created_at,
+    last_used: raw.last_used ?? raw.last_used_at,
+    expires_at: raw.expires_at,
+  });
+}
+
+function resolveTokenIdentity(raw: RawHubTokenRecord): {
+  readonly uuid: string;
+  readonly token_label: string;
+} {
+  return {
+    uuid: raw.uuid ?? raw.id ?? '',
+    token_label: raw.token_label ?? raw.label ?? 'unknown',
+  };
+}
+
+function normalizeTokenRecord(raw: RawHubTokenRecord): HubAccessTokenRecord {
+  const identity = resolveTokenIdentity(raw);
+  const scopes = raw.scopes ?? extractOatScopes(raw.resources);
+  return {
+    ...identity,
+    scopes,
+    is_active: raw.is_active ?? true,
+    ...resolveOptionalTokenMeta(raw),
+  };
+}
+
+function projectSafeToken(raw: RawHubTokenRecord) {
+  const item = normalizeTokenRecord(raw);
   return {
     uuid: item.uuid,
     token_label: item.token_label,
@@ -67,7 +122,7 @@ export async function listAccessTokens(
   org?: string
 ) {
   const { hub } = ctx.getBundle(accountId);
-  const page = await hub.paginate<HubAccessTokenRecord>(resolveTokensEndpoint(org), {
+  const page = await hub.paginate<RawHubTokenRecord>(resolveTokensEndpoint(org), {
     limit,
     authRequired: true,
   });
@@ -82,7 +137,7 @@ export async function listAccessTokens(
 export async function createAccessToken(ctx: ServiceContext, input: CreateTokenInput) {
   const { account, hub } = ctx.getBundle(input.account);
   assertD6TokenMutationsAllowed(ctx.runtime, account, ctx.activeProfile, ctx.principalHasMutate);
-  const created = await hub.post<HubAccessTokenRecord>(
+  const rawCreated = await hub.post<RawHubTokenRecord>(
     resolveTokensEndpoint(input.org),
     {
       token_label: input.tokenLabel.trim(),
@@ -91,6 +146,7 @@ export async function createAccessToken(ctx: ServiceContext, input: CreateTokenI
     },
     { authRequired: true }
   );
+  const created = normalizeTokenRecord(rawCreated);
   ctx.auditLogger.record({
     event: 'token.create',
     account: account.id,
@@ -127,11 +183,12 @@ export async function planRevokeAccessToken(
   const validOrg = input.org ? validateNamespace(input.org) : undefined;
   const { account, hub } = ctx.getBundle(input.account);
   assertD6TokenMutationsAllowed(ctx.runtime, account, ctx.activeProfile, ctx.principalHasMutate);
-  const existing = await hub.paginate<HubAccessTokenRecord>(resolveTokensEndpoint(validOrg), {
+  const existing = await hub.paginate<RawHubTokenRecord>(resolveTokensEndpoint(validOrg), {
     limit: 200,
     authRequired: true,
   });
-  const matched = existing.items.find((t) => t.uuid.toLowerCase() === uuid.toLowerCase());
+  const normalized = existing.items.map(normalizeTokenRecord);
+  const matched = normalized.find((t) => t.uuid.toLowerCase() === uuid.toLowerCase());
   const activeTokenUuid = hub.getActiveTokenUuid();
   assertD7NotSelfToken(account, uuid, {
     ...definedFields({

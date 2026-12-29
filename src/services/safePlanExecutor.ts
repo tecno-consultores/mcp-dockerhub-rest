@@ -64,6 +64,18 @@ function enforceTokenPlanGuard(
   }
 }
 
+function enforceRepoDeleteGuard(
+  ctx: ServiceContext,
+  plan: SignedSafePlan,
+  account: AccountConfig
+): void {
+  assertD5RepoDeleteAllowed(ctx.runtime, account, ctx.activeProfile, ctx.principalHasMutate);
+  if (plan.repository) assertD1ProtectedRepo(plan.repository, ctx.runtime, account, false);
+  for (const target of plan.targets) {
+    assertD1ProtectedRepo(target.id, ctx.runtime, account, false);
+  }
+}
+
 function enforceActionGuardrails(
   ctx: ServiceContext,
   plan: SignedSafePlan,
@@ -78,8 +90,7 @@ function enforceActionGuardrails(
     ...definedFields({ principalHasMutate: ctx.principalHasMutate }),
   });
   if (plan.action === 'delete_repository') {
-    assertD5RepoDeleteAllowed(ctx.runtime, account, ctx.activeProfile, ctx.principalHasMutate);
-    if (plan.repository) assertD1ProtectedRepo(plan.repository, ctx.runtime, account, false);
+    enforceRepoDeleteGuard(ctx, plan, account);
   }
   if (plan.action === 'revoke_access_token') {
     enforceTokenPlanGuard(ctx, plan, account, hub.getActiveTokenUuid());
@@ -236,15 +247,8 @@ export async function executePortableSafePlan(
   input: ExecutePortablePlanInput
 ): Promise<ExecuteSafePlanOutput> {
   const { account } = ctx.getBundle(input.account);
-  const candidate = input.plan as Partial<SignedSafePlan> | null;
-  if (
-    candidate &&
-    typeof candidate === 'object' &&
-    typeof candidate.action === 'string' &&
-    Object.hasOwn(ACTION_PROFILE_MAP, candidate.action)
-  ) {
-    enforceActionGuardrails(ctx, candidate as SignedSafePlan, account.id);
-  }
-  const verified = ctx.planner.verifyAndConsumePortable(input.plan, account.id);
-  return runVerifiedPlanTargets(ctx, account.id, verified);
+  const verified = ctx.planner.verifyPortableWithoutConsuming(input.plan, account.id);
+  enforceActionGuardrails(ctx, verified.plan, account.id);
+  ctx.planner.markPlanConsumed(verified.plan.plan_id, verified.expiresAtMs);
+  return runVerifiedPlanTargets(ctx, account.id, verified.plan);
 }

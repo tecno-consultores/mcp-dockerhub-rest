@@ -217,9 +217,17 @@ async function readStreamBounded(
   return Buffer.concat(chunks).toString('utf8');
 }
 
+async function cancelBodySafely(response: FetchLikeResponse): Promise<void> {
+  const body = response.body as { cancel?: () => Promise<unknown> } | null | undefined;
+  if (body && typeof body.cancel === 'function') {
+    await body.cancel().catch(() => undefined);
+  }
+}
+
 async function readBoundedBody(response: FetchLikeResponse, maxBytes: number): Promise<string> {
   const lenHeader = response.headers.get('content-length');
   if (lenHeader && Number.parseInt(lenHeader, 10) > maxBytes) {
+    await cancelBodySafely(response);
     throw securityError('SSRF_BLOCKED', `Response Content-Length exceeds ${String(maxBytes)} B.`);
   }
   if (!response.body) return '';
@@ -262,14 +270,37 @@ function buildUndiciHeaders(headers?: RequestInit['headers']): Record<string, st
   return out;
 }
 
-async function fetchWithPinnedAgent(
-  targetUrl: string,
-  init: RequestInit,
-  timeoutMs: number,
-  resolver?: DnsResolver
-): Promise<UndiciResponse> {
-  const agent = resolver ? createSsrfSafeAgent(resolver) : getDefaultSafeAgent();
-  const reqInit: UndiciRequestInit = {
+interface HopExecutionResult {
+  readonly redirected: boolean;
+  readonly nextUrl?: URL;
+  readonly result?: SafeFetchResult;
+}
+
+async function consumeOrRedirectHop(
+  response: FetchLikeResponse,
+  parsed: URL,
+  guard: SsrfGuardOptions,
+  remainingHops: number
+): Promise<HopExecutionResult> {
+  if (REDIRECT_STATUSES.has(response.status)) {
+    const nextUrl = resolveNextRedirect(response, parsed, remainingHops);
+    await cancelBodySafely(response);
+    return { redirected: true, nextUrl };
+  }
+  const bodyText = await readBoundedBody(response, resolveMaxBytes(guard));
+  return {
+    redirected: false,
+    result: {
+      status: response.status,
+      headers: toStandardHeaders(response.headers),
+      bodyText,
+      url: parsed.href,
+    },
+  };
+}
+
+function buildPinnedReqInit(init: RequestInit, timeoutMs: number, agent: Agent): UndiciRequestInit {
+  return {
     method: init.method ?? 'GET',
     headers: buildUndiciHeaders(init.headers),
     redirect: 'manual',
@@ -277,10 +308,46 @@ async function fetchWithPinnedAgent(
     dispatcher: agent,
     ...(typeof init.body === 'string' ? { body: init.body } : {}),
   };
+}
+
+async function executePinnedHop(
+  parsed: URL,
+  init: RequestInit,
+  guard: SsrfGuardOptions,
+  remainingHops: number
+): Promise<HopExecutionResult> {
+  const timeoutMs = Math.min(guard.timeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
+  const agent = guard.dnsResolver ? createSsrfSafeAgent(guard.dnsResolver) : getDefaultSafeAgent();
   try {
-    return await undiciFetch(targetUrl, reqInit);
+    const response = await undiciFetch(
+      parsed.toString(),
+      buildPinnedReqInit(init, timeoutMs, agent)
+    );
+    return await consumeOrRedirectHop(response, parsed, guard, remainingHops);
+  } catch (err) {
+    throw mapNetworkError(err);
   } finally {
-    if (resolver) await agent.close();
+    if (guard.dnsResolver) await agent.close();
+  }
+}
+
+async function executeDirectHop(
+  parsed: URL,
+  init: RequestInit,
+  guard: SsrfGuardOptions,
+  remainingHops: number
+): Promise<HopExecutionResult> {
+  const timeoutMs = Math.min(guard.timeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
+  try {
+    const fn = guard.fetchFn ?? fetch;
+    const response = await fn(parsed.toString(), {
+      ...init,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return await consumeOrRedirectHop(response, parsed, guard, remainingHops);
+  } catch (err) {
+    throw mapNetworkError(err);
   }
 }
 
@@ -288,25 +355,15 @@ function shouldUseDirectFetch(parsed: URL, guard: SsrfGuardOptions): boolean {
   return Boolean(guard.fetchFn) || isAllowedLocalOrigin(parsed.origin, guard.allowLocalOrigin);
 }
 
-async function performSingleFetch(
+async function executeSingleHop(
   parsed: URL,
   init: RequestInit,
-  guard: SsrfGuardOptions
-): Promise<FetchLikeResponse> {
-  const timeoutMs = Math.min(guard.timeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
-  try {
-    if (shouldUseDirectFetch(parsed, guard)) {
-      const fn = guard.fetchFn ?? fetch;
-      return await fn(parsed.toString(), {
-        ...init,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    }
-    return await fetchWithPinnedAgent(parsed.toString(), init, timeoutMs, guard.dnsResolver);
-  } catch (err) {
-    throw mapNetworkError(err);
-  }
+  guard: SsrfGuardOptions,
+  remainingHops: number
+): Promise<HopExecutionResult> {
+  return shouldUseDirectFetch(parsed, guard)
+    ? executeDirectHop(parsed, init, guard, remainingHops)
+    : executePinnedHop(parsed, init, guard, remainingHops);
 }
 
 async function validateTarget(
@@ -358,17 +415,9 @@ export async function safeFetch(
   let purpose = guard.purpose;
   for (let hop = 0; ; hop += 1) {
     const parsed = await validateTarget(currentUrl, purpose, guard);
-    const response = await performSingleFetch(parsed, currentInit, guard);
-    if (!REDIRECT_STATUSES.has(response.status)) {
-      const bodyText = await readBoundedBody(response, resolveMaxBytes(guard));
-      return {
-        status: response.status,
-        headers: toStandardHeaders(response.headers),
-        bodyText,
-        url: parsed.href,
-      };
-    }
-    const nextParsed = resolveNextRedirect(response, parsed, maxRedirects - hop);
+    const step = await executeSingleHop(parsed, currentInit, guard, maxRedirects - hop);
+    if (!step.redirected && step.result) return step.result;
+    const nextParsed = step.nextUrl!;
     currentInit = sanitizeRedirectInit(currentInit, parsed.origin, nextParsed);
     currentUrl = nextParsed.toString();
     purpose = resolveRedirectPurpose(purpose);

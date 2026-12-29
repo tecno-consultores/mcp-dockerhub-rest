@@ -105,21 +105,44 @@ export function readSecureFileUtf8(filePath: string, options: SafeFileOptions = 
   }
 }
 
-function assertWritableTargetSafe(resolved: string): void {
-  const dir = path.dirname(resolved);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const realDir = fs.realpathSync(dir);
-  if (realDir !== dir) {
+function lstatOrUndefined(targetPath: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+}
+
+function findDeepestExistingEntry(dir: string): {
+  readonly target: string;
+  readonly stat: fs.Stats;
+} {
+  let cursor = dir;
+  for (;;) {
+    const stat = lstatOrUndefined(cursor);
+    if (stat) return { target: cursor, stat };
+    cursor = path.dirname(cursor);
+  }
+}
+
+function assertAncestorsNotSymlink(dir: string): void {
+  const existing = findDeepestExistingEntry(dir);
+  if (existing.stat.isSymbolicLink() || fs.realpathSync(existing.target) !== existing.target) {
     throw securityError('FILE_PERMISSION_ERROR', `Target directory contains a symlink: "${dir}".`);
   }
-  if (fs.existsSync(resolved)) {
-    const stat = fs.lstatSync(resolved);
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      throw securityError(
-        'FILE_PERMISSION_ERROR',
-        `Target path is a symlink or non-file: "${resolved}".`
-      );
-    }
+}
+
+function assertWritableTargetSafe(resolved: string): void {
+  const dir = path.dirname(resolved);
+  assertAncestorsNotSymlink(dir);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = lstatOrUndefined(resolved);
+  if (stat && (stat.isSymbolicLink() || !stat.isFile())) {
+    throw securityError(
+      'FILE_PERMISSION_ERROR',
+      `Target path is a symlink or non-file: "${resolved}".`
+    );
   }
 }
 

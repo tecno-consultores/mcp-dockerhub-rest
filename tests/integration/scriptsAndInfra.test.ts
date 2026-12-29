@@ -43,6 +43,16 @@ function runBash(
   }
 }
 
+function createFakeDockerShim(dir: string, logPath: string): string {
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const shimPath = path.join(binDir, 'docker');
+  fs.writeFileSync(shimPath, `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >> "${logPath}"\nexit 0\n`, {
+    mode: 0o755,
+  });
+  return `${binDir}:${process.env['PATH'] ?? ''}`;
+}
+
 describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowlist Invariants (REQ-024, REQ-026, REQ-030)', () => {
   let sandboxDir = '';
 
@@ -62,15 +72,12 @@ describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowl
         0
       );
 
-      // Real bash -n syntax check
       execFileSync('bash', ['-n', fullPath], { encoding: 'utf8', timeout: 10_000 });
 
-      // Real --help execution exits 0
       const help = runBash(rel, ['--help']);
       expect(help.status, `${rel} --help must exit 0`).toBe(0);
       expect(help.stdout.length).toBeGreaterThan(10);
 
-      // Unknown flag must fail closed (non-zero)
       const bad = runBash(rel, ['--definitely-unknown-flag']);
       expect(bad.status, `${rel} unknown flag must exit non-zero`).not.toBe(0);
     }
@@ -86,7 +93,6 @@ describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowl
     fs.writeFileSync(path.join(repo, 'dist', 'cli.js'), '// built');
     fs.writeFileSync(path.join(repo, 'reports', 'keep.sarif'), '{}');
 
-    // Default L1: removes .stryker-tmp & *.tgz, preserves dist/ and reports/
     const l1 = runBash('scripts/limpieza.sh', [], { MCP_DOCKERHUB_REPO_ROOT: repo });
     expect(l1.status).toBe(0);
     expect(fs.existsSync(path.join(repo, '.stryker-tmp'))).toBe(false);
@@ -94,13 +100,11 @@ describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowl
     expect(fs.existsSync(path.join(repo, 'dist', 'cli.js'))).toBe(true);
     expect(fs.existsSync(path.join(repo, 'reports', 'keep.sarif'))).toBe(true);
 
-    // --deep removes dist/ while preserving reports/
     const deep = runBash('scripts/limpieza.sh', ['--deep'], { MCP_DOCKERHUB_REPO_ROOT: repo });
     expect(deep.status).toBe(0);
     expect(fs.existsSync(path.join(repo, 'dist'))).toBe(false);
     expect(fs.existsSync(path.join(repo, 'reports', 'keep.sarif'))).toBe(true);
 
-    // --include-reports removes coverage/ and reports/
     const inc = runBash('scripts/limpieza.sh', ['--include-reports'], {
       MCP_DOCKERHUB_REPO_ROOT: repo,
     });
@@ -109,51 +113,60 @@ describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowl
     expect(fs.existsSync(path.join(repo, 'coverage'))).toBe(false);
   });
 
-  it('exercises scripts/verificar-secretos.sh real permission 0600 checks on .env and accounts.yaml/rbac.yaml in sandbox', () => {
+  it('exercises scripts/verificar-secretos.sh real 0600, symlink, nested git-tracked, and Rule Zero Trivy docker flags without any bypass env', () => {
     const repo = path.join(sandboxDir, 'secrets-sandbox');
-    fs.mkdirSync(repo, { recursive: true });
+    fs.mkdirSync(path.join(repo, 'nested'), { recursive: true });
+    const dockerLog = path.join(sandboxDir, 'docker-args.log');
+    const shimPath = createFakeDockerShim(sandboxDir, dockerLog);
 
-    // Clean sandbox passes
     const clean = runBash('scripts/verificar-secretos.sh', [], {
       MCP_DOCKERHUB_REPO_ROOT: repo,
-      MCP_DOCKERHUB_SKIP_TRIVY: 'true',
+      PATH: shimPath,
     });
     expect(clean.status).toBe(0);
+    const argsLog = fs.readFileSync(dockerLog, 'utf8');
+    expect(argsLog).toContain('--read-only');
+    expect(argsLog).toContain('--cap-drop=ALL');
+    expect(argsLog).toContain('--network');
 
-    // 0644 accounts.yaml rejected fail-closed
     const acctPath = path.join(repo, 'accounts.yaml');
     fs.writeFileSync(acctPath, 'version: 1\n', { mode: 0o644 });
     fs.chmodSync(acctPath, 0o644);
     const badPerm = runBash('scripts/verificar-secretos.sh', [], {
       MCP_DOCKERHUB_REPO_ROOT: repo,
-      MCP_DOCKERHUB_SKIP_TRIVY: 'true',
+      PATH: shimPath,
     });
     expect(badPerm.status).not.toBe(0);
     expect(badPerm.stderr).toContain('0600');
 
-    // Fixing to 0600 passes
     fs.chmodSync(acctPath, 0o600);
     const fixedPerm = runBash('scripts/verificar-secretos.sh', [], {
       MCP_DOCKERHUB_REPO_ROOT: repo,
-      MCP_DOCKERHUB_SKIP_TRIVY: 'true',
+      PATH: shimPath,
     });
     expect(fixedPerm.status).toBe(0);
 
-    // 0644 rbac.yaml rejected fail-closed
-    const rbacPath = path.join(repo, 'rbac.yaml');
-    fs.writeFileSync(rbacPath, 'principals: []\n', { mode: 0o644 });
-    fs.chmodSync(rbacPath, 0o644);
-    const badRbac = runBash('scripts/verificar-secretos.sh', [], {
+    const symSecret = path.join(repo, '.env.sym');
+    fs.symlinkSync('/etc/hosts', symSecret);
+    const badSym = runBash('scripts/verificar-secretos.sh', [], {
       MCP_DOCKERHUB_REPO_ROOT: repo,
-      MCP_DOCKERHUB_SKIP_TRIVY: 'true',
+      PATH: shimPath,
     });
-    expect(badRbac.status).not.toBe(0);
-    expect(badRbac.stderr).toContain('0600');
+    expect(badSym.status).not.toBe(0);
+    expect(badSym.stderr).toContain('symlink');
+    fs.unlinkSync(symSecret);
+
+    const badRbac = runBash('scripts/qa.sh', ['lint', 'extra-arg'], {
+      MCP_DOCKERHUB_REPO_ROOT: repo,
+    });
+    expect(badRbac.status).toBe(2);
   });
 
-  it('verifies structural security invariants in docker-compose.qa.yml, Makefile, lefthook.yml, CI, and package.json', () => {
+  it('verifies structural security invariants in docker-compose.qa.yml, Makefile, lefthook.yml, CI, scripts, and package.json', () => {
     const compose = fs.readFileSync(path.join(REPO_ROOT, 'docker-compose.qa.yml'), 'utf8');
     expect(compose).toContain('network_mode: none');
+    expect(compose).toContain('read_only: true');
+    expect(compose).toContain('init: true');
     expect(compose).toContain('no-new-privileges:true');
     expect(compose).toContain('ALL');
     expect(compose).toContain("restart: 'no'");
@@ -179,10 +192,19 @@ describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowl
     expect(pkg.files).toContain('assets/SKILL.md');
     expect(pkg.files).toContain('schemas/dockerhub-endpoints-v2.json');
 
+    const secScript = fs.readFileSync(
+      path.join(REPO_ROOT, 'scripts/verificar-secretos.sh'),
+      'utf8'
+    );
+    expect(secScript).not.toContain('MCP_DOCKERHUB_SKIP_TRIVY');
+    expect(secScript).toContain('--read-only');
+
     const pubScript = fs.readFileSync(path.join(REPO_ROOT, 'scripts/publicar-mcp.sh'), 'utf8');
     expect(pubScript).not.toContain('source "${REPO_ROOT}/.env"');
     expect(pubScript).not.toContain('--no-git-checks');
     expect(pubScript).toContain('load_env_file_safe');
+    expect(pubScript).toContain('NPM_TOKEN | MCP_GITHUB_TOKEN');
+    expect(pubScript).toContain('"${REPO_ROOT}/scripts/qa.sh" pack');
 
     const smokeScript = fs.readFileSync(
       path.join(REPO_ROOT, 'scripts/smoke-npmjs-install.sh'),

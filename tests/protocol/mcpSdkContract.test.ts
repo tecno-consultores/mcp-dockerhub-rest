@@ -72,6 +72,18 @@ describe('Wave 2 Real MCP SDK InMemoryTransport Contract (REQ-012..REQ-015, REQ-
         const tools = await conn.client.listTools();
         expect(tools.tools).toHaveLength(count);
         expect(conn.created.registeredToolNames).toHaveLength(count);
+        for (const tool of tools.tools) {
+          expect(tool.outputSchema, `${tool.name} must expose outputSchema`).toBeDefined();
+          expect(tool.annotations, `${tool.name} must expose annotations`).toBeDefined();
+          expect(typeof tool.annotations?.readOnlyHint).toBe('boolean');
+          expect(typeof tool.annotations?.destructiveHint).toBe('boolean');
+          expect(typeof tool.annotations?.idempotentHint).toBe('boolean');
+          expect(typeof tool.annotations?.openWorldHint).toBe('boolean');
+          if (profile === 'sre-ro') {
+            expect(tool.annotations?.readOnlyHint).toBe(true);
+            expect(tool.annotations?.destructiveHint).toBe(false);
+          }
+        }
 
         const resources = await conn.client.listResources();
         expect(resources.resources).toHaveLength(4);
@@ -138,6 +150,11 @@ describe('Wave 2 Real MCP SDK InMemoryTransport Contract (REQ-012..REQ-015, REQ-
     try {
       const call = async (name: string, args: Record<string, unknown> = {}) => {
         const res = await conn.client.callTool({ name, arguments: args });
+        const contentItems = res.content as Array<{ type: string; text?: string }>;
+        expect(contentItems.length).toBeGreaterThan(0);
+        expect(contentItems[0]?.type).toBe('text');
+        const parsedText = JSON.parse(contentItems[0]?.text ?? '{}') as Record<string, unknown>;
+        expect(parsedText['ok']).toBe((res.structuredContent as { ok: boolean }).ok);
         return res.structuredContent as {
           ok: boolean;
           account: string;
@@ -305,7 +322,7 @@ describe('Wave 2 Real MCP SDK InMemoryTransport Contract (REQ-012..REQ-015, REQ-
       ]);
       fake.failDeleteTags.clear();
 
-      // Webhooks CRUD + Safe Mode delete
+      // Webhooks CRUD + REQ-014 URL secret redaction + SSRF/HTTP block + Safe Mode delete
       expect(
         (await call('hub_list_webhooks', { namespace: 'acme', repository: 'webapp' })).data.items
       ).toHaveLength(1);
@@ -318,16 +335,28 @@ describe('Wave 2 Real MCP SDK InMemoryTransport Contract (REQ-012..REQ-015, REQ-
           })
         ).data.items
       ).toHaveLength(1);
-      expect(
-        (
-          await call('hub_create_webhook', {
-            namespace: 'acme',
-            repository: 'webapp',
-            name: 'release-hook',
-            hook_url: 'https://hooks.example.org/release',
-          })
-        ).ok
-      ).toBe(true);
+      const createdWithSecret = await call('hub_create_webhook', {
+        namespace: 'acme',
+        repository: 'webapp',
+        name: 'release-hook',
+        hook_url: 'https://hooks.example.org/release?token=SECRET_HOOK_VAL',
+      });
+      expect(createdWithSecret.ok).toBe(true);
+      expect(JSON.stringify(createdWithSecret.data)).not.toContain('SECRET_HOOK_VAL');
+      const blockedHttpHook = await call('hub_create_webhook', {
+        namespace: 'acme',
+        repository: 'webapp',
+        name: 'bad-http',
+        hook_url: 'http://hooks.example.org/plain',
+      });
+      expect(blockedHttpHook.ok).toBe(false);
+      const blockedSsrfHook = await call('hub_create_webhook', {
+        namespace: 'acme',
+        repository: 'webapp',
+        name: 'bad-ssrf',
+        hook_url: 'https://127.0.0.1/internal',
+      });
+      expect(blockedSsrfHook.ok).toBe(false);
       const delHookPlan = (
         await call('hub_delete_webhook_plan', {
           namespace: 'acme',

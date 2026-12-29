@@ -6,6 +6,10 @@ services:
     image: sinfallas/base-node-ionic:26@sha256:6f47c02a88b79e8123ee461b2098fedc553ab253df81e13f9bb9a21e5a6b2a77
     hostname: mcp_dockerhub_qa
     pull_policy: if_not_present
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=512m
     mem_limit: '${QA_MEM_LIMIT:-4g}'
     restart: 'no'
     cpus: '${QA_CPU_LIMIT:-2.0}'
@@ -24,6 +28,7 @@ services:
       pnpm_config_store_dir: /tmp/.pnpm-store
       pnpm_config_manage_package_manager_versions: 'false'
       NODE_OPTIONS: '--max-old-space-size=3072'
+      QA_MAX_CONCURRENT_CONTAINERS: '1'
     volumes:
       - .:/app
     working_dir: /app

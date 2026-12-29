@@ -104,6 +104,10 @@ function principalCanMutate(principal: AuthenticatedPrincipal): boolean {
   return principal.scopes.has('dockerhub:mutate') || principal.scopes.has('dockerhub:admin');
 }
 
+function principalCanRead(principal: AuthenticatedPrincipal): boolean {
+  return principal.scopes.has('dockerhub:read') || principalCanMutate(principal);
+}
+
 function buildSharedBundles(options: StreamableHttpServerOptions): Map<string, AccountBundle> {
   return buildAccountBundles({
     runtime: options.runtime,
@@ -389,7 +393,8 @@ export class HardenedStreamableHttpServer {
     parsedBody: unknown
   ): Promise<void> {
     const mutating = isMutatingJsonRpcCall(parsedBody);
-    if (mutating && !principalCanMutate(principal)) {
+    const authorized = mutating ? principalCanMutate(principal) : principalCanRead(principal);
+    if (!authorized) {
       this.auditLogger.record({
         event: 'http.mcp.rbac_deny',
         actor: principal.id,
@@ -399,7 +404,11 @@ export class HardenedStreamableHttpServer {
         method: 'POST',
         route: '/mcp',
         status: 403,
-        payload: { error: 'Insufficient RBAC scope for mutating tool' },
+        payload: {
+          error: mutating
+            ? 'Insufficient RBAC scope for mutating tool'
+            : 'Insufficient RBAC scope for MCP read access',
+        },
       });
       return;
     }

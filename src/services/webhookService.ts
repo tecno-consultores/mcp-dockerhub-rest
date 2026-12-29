@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import { HubEndpoints } from '../client/endpoints.js';
+import { DockerHubError } from '../security/errors.js';
 import { assertWriteEnabled } from '../security/guardrails.js';
 import { redactString } from '../security/redactor.js';
 import type { SignedSafePlan } from '../security/safeMode.js';
@@ -113,6 +114,13 @@ export async function createWebhook(ctx: ServiceContext, input: CreateWebhookInp
   });
   const parsedUrl = validateWebhookUrl(input.hookUrl);
   assertAllowedOutboundUrl(parsedUrl.toString(), 'webhook');
+  if (ctx.runtime.offline) {
+    throw new DockerHubError('Outbound network calls are blocked in DOCKERHUB_OFFLINE mode.', {
+      code: 'OFFLINE_MODE_ACTIVE',
+      exitCode: 4,
+      retryable: false,
+    });
+  }
   await assertPublicHostname(parsedUrl.hostname, ctx.dnsResolver);
   const created = await hub.post<HubWebhookRecord>(
     HubEndpoints.webhooks(ns, repo),

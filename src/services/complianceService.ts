@@ -9,7 +9,12 @@ import { redactValue } from '../security/redactor.js';
 import { validateNamespace } from '../security/validators.js';
 import { definedFields } from '../utils/compact.js';
 import { PACKAGE_NAME, PACKAGE_VERSION } from '../version.js';
-import { auditSecurityPosture } from './postureService.js';
+import {
+  auditSecurityPosture,
+  hydrateRepoDetails,
+  SNAPSHOT_REPO_LIMIT,
+  SNAPSHOT_TAG_LIMIT,
+} from './postureService.js';
 import {
   buildRepoSnapshotState,
   compareRepoStates,
@@ -65,13 +70,18 @@ function persistSnapshotFiles(
 export async function diffNamespaceState(ctx: ServiceContext, input: DiffNamespaceInput) {
   const ns = validateNamespace(input.namespace);
   const { hub } = ctx.getBundle(input.account);
-  const reposPage = await hub.paginate<HubRepoRecord>(HubEndpoints.listRepos(ns), { limit: 100 });
+  const reposPage = await hub.paginate<HubRepoRecord>(HubEndpoints.listRepos(ns), {
+    limit: SNAPSHOT_REPO_LIMIT,
+  });
   const repoStates: RepoSnapshotState[] = [];
   for (const repo of [...reposPage.items].sort((a, b) => a.name.localeCompare(b.name))) {
+    const hydrated = await hydrateRepoDetails(ctx, repo, input.account);
     const tags = (
-      await hub.paginate<HubTagRecord>(HubEndpoints.listTags(ns, repo.name), { limit: 200 })
+      await hub.paginate<HubTagRecord>(HubEndpoints.listTags(ns, hydrated.name), {
+        limit: SNAPSHOT_TAG_LIMIT,
+      })
     ).items;
-    repoStates.push(buildRepoSnapshotState(repo, tags));
+    repoStates.push(buildRepoSnapshotState(hydrated, tags));
   }
   const canonicalPayload = computeSnapshotCanonicalPayload(ns, repoStates);
   const snapshot: NamespaceSnapshot = {

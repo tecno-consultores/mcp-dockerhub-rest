@@ -88,7 +88,10 @@ async function safeFetchTokens(
   }
 }
 
-async function hydrateRepoDetails(
+export const SNAPSHOT_REPO_LIMIT = 100;
+export const SNAPSHOT_TAG_LIMIT = 100;
+
+export async function hydrateRepoDetails(
   ctx: ServiceContext,
   repo: HubRepoRecord,
   accountId?: string
@@ -113,7 +116,7 @@ async function gatherRepoEvidence(
   const { hub } = ctx.getBundle(accountId);
   const tags = (
     await hub.paginate<HubTagRecord>(HubEndpoints.listTags(hydrated.namespace, hydrated.name), {
-      limit: 100,
+      limit: SNAPSHOT_TAG_LIMIT,
     })
   ).items;
   const webhooks = await safeFetchWebhooks(ctx, hydrated, accountId);
@@ -158,7 +161,9 @@ async function loadTargetRepos(ctx: ServiceContext, input: AuditPostureInput, ns
     );
     return { repos: [single], truncated: false };
   }
-  const page = await hub.paginate<HubRepoRecord>(HubEndpoints.listRepos(ns), { limit: 20 });
+  const page = await hub.paginate<HubRepoRecord>(HubEndpoints.listRepos(ns), {
+    limit: SNAPSHOT_REPO_LIMIT,
+  });
   return { repos: page.items, truncated: page.truncated };
 }
 

@@ -13,7 +13,11 @@ export default defineConfig({
         isolate: false,
       },
     },
-    include: ['tests/unit/**/*.test.ts'],
+    include: [
+      'tests/unit/**/*.test.ts',
+      'tests/integration/networkRealWorld.test.ts',
+      'tests/protocol/mcpSdkContract.test.ts',
+    ],
     exclude: ['tests/unit/schemaDrift.test.ts', 'tests/unit/trimodalInvariants.test.ts'],
     testTimeout: 15000,
     hookTimeout: 15000,

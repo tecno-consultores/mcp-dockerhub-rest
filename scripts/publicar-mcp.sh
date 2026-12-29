@@ -13,8 +13,14 @@ if [[ "${EUID}" -eq 0 ]] && [ ! -f /.dockerenv ]; then
   exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="${MCP_DOCKERHUB_REPO_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
+QA_MAX_CONCURRENT_CONTAINERS="${QA_MAX_CONCURRENT_CONTAINERS:-1}"
+if [ "${QA_MAX_CONCURRENT_CONTAINERS}" != "1" ]; then
+  echo "ERROR: Rule Zero requires QA_MAX_CONCURRENT_CONTAINERS=1." >&2
+  exit 2
+fi
+
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="${MCP_DOCKERHUB_REPO_ROOT:-$(cd -P "${SCRIPT_DIR}/.." && pwd)}"
 NODE_IMAGE="sinfallas/base-node-ionic:26@sha256:6f47c02a88b79e8123ee461b2098fedc553ab253df81e13f9bb9a21e5a6b2a77"
 MCP_PUBLISHER_VERSION="v1.8.16"
 MCP_PUBLISHER_SHA256_AMD64="6e2f799550cf843c6fd3350498d56cc49be3dc0af1e6237eb0e6435c7a9d5c05"
@@ -22,16 +28,17 @@ MCP_PUBLISHER_SHA256_ARM64="5a967e51a24389b496f65e02fc9ce6bb187763c1de59e37a8f30
 QA_UID="$(id -u)"
 QA_GID="$(id -g)"
 
+# Allowlist strictly publish credential keys from .env (prevents ambient env hijack via .env)
 load_env_file_safe() {
   local env_file="$1"
-  [ -f "${env_file}" ] || return 0
+  [ -e "${env_file}" ] || [ -L "${env_file}" ] || return 0
   if [ -L "${env_file}" ]; then
     echo "ERROR: Refusing to read symlinked .env file '${env_file}'." >&2
     exit 6
   fi
   local mode_oct
-  mode_oct="$(stat -c '%a' "${env_file}" 2>/dev/null || stat -f '%Lp' "${env_file}" 2>/dev/null || echo "")"
-  if [ -n "${mode_oct}" ] && [ $((8#${mode_oct} & 8#077)) -ne 0 ]; then
+  mode_oct="$(stat -c '%a' "${env_file}" 2>/dev/null || stat -f '%Lp' "${env_file}" 2>/dev/null || echo '777')"
+  if ! [[ "${mode_oct}" =~ ^[0-7]{3,4}$ ]] || [ $((8#${mode_oct} & 8#077)) -ne 0 ]; then
     echo "ERROR: .env file '${env_file}' has unsafe permissions ${mode_oct}; chmod 0600 required." >&2
     exit 6
   fi
@@ -44,6 +51,10 @@ load_env_file_safe() {
     if [[ "${line}" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]]; then
       key="${BASH_REMATCH[1]}"
       val="${BASH_REMATCH[2]}"
+      case "${key}" in
+        NPM_TOKEN | MCP_GITHUB_TOKEN) ;;
+        *) continue ;;
+      esac
       val="${val%\"}"
       val="${val#\"}"
       val="${val%\'}"
@@ -105,7 +116,10 @@ verify_guard_g1_changelog() {
 }
 
 verify_manifest_parity() {
-  docker run --rm --restart=no --network none \
+  docker run --rm --restart=no --init --network none \
+    --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+    --memory=2g --cpus=2.0 --pids-limit=256 \
     --security-opt=no-new-privileges:true --cap-drop=ALL \
     -u "${QA_UID}:${QA_GID}" -e HOME=/tmp \
     -v "${REPO_ROOT}:/app:ro" -w /app "${NODE_IMAGE}" \
@@ -141,22 +155,36 @@ verify_manifest_parity() {
 }
 
 publish_npm() {
+  # Guard G2: always run tarball allowlist & symlink CLI smoke before BOTH dry-run and live publish
+  "${REPO_ROOT}/scripts/qa.sh" pack
   if [[ "${DRY_RUN}" == "true" ]]; then
-    "${REPO_ROOT}/scripts/qa.sh" pack
     return 0
   fi
   if [[ -z "${NPM_TOKEN:-}" ]]; then
     echo "ERROR: NPM_TOKEN is required in .env (0600) or environment for local Docker npm publish." >&2
     exit 4
   fi
-  docker run --rm --restart=no \
+  local -a masks=()
+  local f
+  for f in "${REPO_ROOT}"/.env* "${REPO_ROOT}"/accounts.yaml "${REPO_ROOT}"/accounts.yml "${REPO_ROOT}"/accounts.json "${REPO_ROOT}"/rbac.yaml "${REPO_ROOT}"/rbac.yml "${REPO_ROOT}"/rbac.json; do
+    [ -e "${f}" ] || continue
+    case "$(basename "${f}")" in
+      *.example | *.sample | *.template) continue ;;
+    esac
+    masks+=(-v "/dev/null:/app/$(basename "${f}"):ro")
+  done
+  docker run --rm --restart=no --init \
+    --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m \
     --memory=4g --cpus=2.0 --pids-limit=512 \
     --security-opt=no-new-privileges:true --cap-drop=ALL \
     -u "${QA_UID}:${QA_GID}" \
     -e HOME=/tmp -e NPM_CONFIG_CACHE=/tmp/.npm -e PNPM_HOME=/tmp/.pnpm \
     -e pnpm_config_store_dir=/tmp/.pnpm-store -e pnpm_config_manage_package_manager_versions=false \
     -e NODE_AUTH_TOKEN="${NPM_TOKEN}" \
-    -v "${REPO_ROOT}:/app:ro" -w /app "${NODE_IMAGE}" \
+    -v "${REPO_ROOT}:/app:ro" \
+    ${masks[@]+"${masks[@]}"} \
+    -w /app "${NODE_IMAGE}" \
     bash -euo pipefail -c '
       umask 077
       trap "rm -f /tmp/.npmrc" EXIT
@@ -193,7 +221,9 @@ publish_mcp_registry() {
     echo "ERROR: MCP_GITHUB_TOKEN (GitHub Classic PAT with read:org) is required for MCP Registry publish." >&2
     exit 4
   fi
-  docker run --rm --restart=no \
+  docker run --rm --restart=no --init \
+    --read-only \
+    --tmpfs /tmp:rw,exec,nosuid,nodev,size=256m \
     --memory=2g --cpus=2.0 --pids-limit=256 \
     --security-opt=no-new-privileges:true --cap-drop=ALL \
     -u "${QA_UID}:${QA_GID}" \

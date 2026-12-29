@@ -241,18 +241,21 @@ export class HybridSafeModePlanner {
       throw securityError('SAFE_PLAN_INVALID', `Unknown Safe Mode plan "${planId}".`);
     }
     this.assertRecordExecutable(record, signature, expectedAccount);
-    record.consumed = true;
-    this.journal.markConsumed(planId, record.expiresAtMs);
+    this.markPlanConsumed(planId, record.expiresAtMs);
     return record.plan;
   }
 
-  verifyAndConsumePortable(rawPlan: unknown, expectedAccount: string): SignedSafePlan {
+  verifyPortableWithoutConsuming(
+    rawPlan: unknown,
+    expectedAccount: string
+  ): { readonly plan: SignedSafePlan; readonly expiresAtMs: number } {
     if (!isValidPlanShape(rawPlan)) {
       throw securityError('SAFE_PLAN_INVALID', 'Malformed Safe Mode plan payload.');
     }
     const inMemory = this.plans.get(rawPlan.plan_id);
     if (inMemory) {
-      return this.verifyAndConsume(rawPlan.plan_id, rawPlan.signature, expectedAccount);
+      this.assertRecordExecutable(inMemory, rawPlan.signature, expectedAccount);
+      return { plan: inMemory.plan, expiresAtMs: inMemory.expiresAtMs };
     }
     if (!this.hasExplicitSecret) {
       throw securityError(
@@ -260,10 +263,25 @@ export class HybridSafeModePlanner {
         'Cross-process Safe Mode execution requires DOCKERHUB_PLAN_SIGNING_SECRET (>=32 bytes).'
       );
     }
-    return this.verifyExternalPlan(rawPlan, expectedAccount);
+    return this.verifyExternalWithoutConsuming(rawPlan, expectedAccount);
   }
 
-  private verifyExternalPlan(plan: SignedSafePlan, expectedAccount: string): SignedSafePlan {
+  markPlanConsumed(planId: string, expiresAtMs: number): void {
+    const inMemory = this.plans.get(planId);
+    if (inMemory) inMemory.consumed = true;
+    this.journal.markConsumed(planId, expiresAtMs);
+  }
+
+  verifyAndConsumePortable(rawPlan: unknown, expectedAccount: string): SignedSafePlan {
+    const verified = this.verifyPortableWithoutConsuming(rawPlan, expectedAccount);
+    this.markPlanConsumed(verified.plan.plan_id, verified.expiresAtMs);
+    return verified.plan;
+  }
+
+  private verifyExternalWithoutConsuming(
+    plan: SignedSafePlan,
+    expectedAccount: string
+  ): { readonly plan: SignedSafePlan; readonly expiresAtMs: number } {
     const { expiresMs } = parsePlanTimestamps(plan);
     if (this.journal.isConsumed(plan.plan_id)) {
       throw securityError(
@@ -272,8 +290,7 @@ export class HybridSafeModePlanner {
       );
     }
     this.assertPlanValid(plan, plan.signature, expectedAccount, expiresMs);
-    this.journal.markConsumed(plan.plan_id, expiresMs);
-    return plan;
+    return { plan, expiresAtMs: expiresMs };
   }
 
   private assertPlanValid(

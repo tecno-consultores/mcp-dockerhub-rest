@@ -71,8 +71,12 @@ export class SafePlanJournal {
   }
 
   private loadDiskMap(now: number): Map<string, number> {
-    if (!this.filePath || !fs.existsSync(this.filePath)) {
-      return new Map<string, number>();
+    if (!this.filePath) return new Map<string, number>();
+    try {
+      fs.lstatSync(this.filePath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return new Map<string, number>();
+      throw err;
     }
     const raw = readSecureFileUtf8(this.filePath, {
       requireMode0600: true,

@@ -46,14 +46,27 @@ function resolveRealDataDir(dataDir: string, createIfMissing: boolean): string {
   return fs.realpathSync(absBase);
 }
 
-function findDeepestExistingAncestor(target: string): string {
-  let cursor = target;
-  while (!fs.existsSync(cursor)) {
-    const parent = path.dirname(cursor);
-    if (parent === cursor) break;
-    cursor = parent;
+function lstatIfPresent(target: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(target);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
   }
-  return cursor;
+}
+
+function assertNoSymlinkSegments(candidate: string, realBase: string, trimmed: string): void {
+  let cursor = candidate;
+  while (cursor !== realBase) {
+    const stat = lstatIfPresent(cursor);
+    if (stat?.isSymbolicLink()) {
+      throw securityError(
+        'FILE_PERMISSION_ERROR',
+        `Path "${trimmed}" resolves via symlink outside DOCKERHUB_DATA_DIR.`
+      );
+    }
+    cursor = path.dirname(cursor);
+  }
 }
 
 function resolveWithinDataDir(trimmed: string, dataDir: string, write: boolean): string {
@@ -67,14 +80,7 @@ function resolveWithinDataDir(trimmed: string, dataDir: string, write: boolean):
       `Path "${trimmed}" escapes configured DOCKERHUB_DATA_DIR boundary.`
     );
   }
-  const existing = findDeepestExistingAncestor(candidate);
-  const realExisting = fs.realpathSync(existing);
-  if (!isWithinBase(realExisting, realBase)) {
-    throw securityError(
-      'FILE_PERMISSION_ERROR',
-      `Path "${trimmed}" resolves via symlink outside DOCKERHUB_DATA_DIR.`
-    );
-  }
+  assertNoSymlinkSegments(candidate, realBase, trimmed);
   return candidate;
 }
 

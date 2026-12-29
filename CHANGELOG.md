@@ -7,8 +7,22 @@ All notable changes to `@sinfallas/mcp-dockerhub-rest` are documented in this fi
 
 ## [Unreleased]
 
+### Security
+- **Portable Safe Mode Guardrail Ordering (`executePortableSafePlan`):** Verified HMAC signature, expiry, and anti-replay state non-destructively BEFORE running `enforceActionGuardrails` against the verified plan (closing action-spoofing bypasses on in-memory plans and enforcing `D1` against every `target.id` on `delete_repository`).
+- **Streamable HTTP `dockerhub:read` Scope Enforcement:** Rejected `POST /mcp` requests from metrics-only or empty-scope principals with `403 Forbidden`.
+- **Anti-SSRF Stream Lifecycle & Offline Webhook Egress:** Kept custom `undici.Agent` open until response body consumption/cancellation completes (preventing streaming deadlocks and leaking connections on oversized/redirect responses) and enforced `OFFLINE_MODE_ACTIVE` before DNS lookup in `createWebhook`.
+- **Dangling-Symlink & Pre-`mkdirSync` Hardening:** Verified symlink ancestors before `mkdirSync` in `fileGuard.ts` and replaced `fs.existsSync` with `lstatSync` across `fileGuard.ts`, `pathConfinement.ts`, and `safePlanJournal.ts` so dangling symlinks fail closed with `FILE_PERMISSION_ERROR`.
+- **Error Envelope Redaction & Capping:** Redacted untrusted `account` and `hint` fields and capped oversized payloads in `buildErrorToolResult`.
+- **Rule Zero Scripts & Publish Guards:** Enforced Guard `G2` (`qa.sh pack`) on live publish and allowlisted `NPM_TOKEN`/`MCP_GITHUB_TOKEN` in `scripts/publicar-mcp.sh`; removed `MCP_DOCKERHUB_SKIP_TRIVY` bypass, hardened symlink/recursive secret checks in `scripts/verificar-secretos.sh`, and added `read_only`, `init`, `flock`, resource limits, and `.env*` masking across `docker-compose.qa.yml` and `scripts/*.sh`.
+
+### Fixed
+- Aligned `diffNamespaceState` and `auditSecurityPosture` snapshot hydration and pagination caps (`SNAPSHOT_REPO_LIMIT`/`SNAPSHOT_TAG_LIMIT`) to eliminate false-positive `HUB-SEC-016` drift, and normalized Docker Hub OAT token payloads (`id`/`label`/`resources`/`last_used_at`) in `tokenOrgService.ts`.
+
+### Added
+- Deterministic L14 Property-Based, Metamorphic, Stateful MBT & Bounded Fuzzing suite (`tests/unit/propertyAndFuzz.test.ts`), Round 1 security proofs (`tests/unit/convergenceHardeningR1.test.ts`), MCP `outputSchema`/annotations/webhook redaction contract assertions, and expanded Stryker mutation coverage (`27` critical modules).
+
 ### Planned
-- Dedicated offline `mcp-dockerhub-lab` Ground-Truth Lab repository (`QA-LAB-11X-STD`) and `docs-11x` portal publication.
+- Live sovereign publication of `v1.1.0` to `npmjs.org` / Official MCP Registry and `docs-11x` portal handoff.
 
 ## [1.1.0] - 2026-12-27
 
