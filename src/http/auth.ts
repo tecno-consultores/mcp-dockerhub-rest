@@ -34,9 +34,9 @@ interface RbacPrincipalRecord {
 }
 
 interface RawRbacEntry {
-  readonly id?: string;
-  readonly token_env?: string;
-  readonly scopes?: readonly string[];
+  readonly id?: unknown;
+  readonly token_env?: unknown;
+  readonly scopes?: unknown;
 }
 
 interface RawRbacFile {
@@ -71,10 +71,17 @@ function assertMinTokenLength(token: string, label: string): string {
   return token;
 }
 
-function requireNonEmpty(val: string | undefined, message: string): string {
-  const trimmed = val?.trim() ?? '';
-  if (!trimmed) throw configError(message);
-  return trimmed;
+function requireNonEmpty(val: unknown, message: string): string {
+  if (typeof val !== 'string' || !val.trim()) throw configError(message);
+  return val.trim();
+}
+
+function parseRbacScopes(rawScopes: unknown, principalId: string): ReadonlySet<string> {
+  if (rawScopes === undefined) return new Set(['dockerhub:read']);
+  if (!Array.isArray(rawScopes) || rawScopes.some((s) => typeof s !== 'string' || !s.trim())) {
+    throw configError(`RBAC principal "${principalId}" scopes must be a string array.`);
+  }
+  return new Set(rawScopes.map((s) => (s as string).trim()));
 }
 
 function assertRbacEntryObject(raw: unknown): RawRbacEntry {
@@ -92,7 +99,7 @@ function parseRbacPrincipal(rawItem: unknown, env: NodeJS.ProcessEnv): RbacPrinc
     'RBAC principal entry must define "id" and "token_env".'
   );
   const token = assertMinTokenLength(env[envName]?.trim() ?? '', `RBAC token env "${envName}"`);
-  return { id, token, scopes: new Set(raw.scopes ?? ['dockerhub:read']) };
+  return { id, token, scopes: parseRbacScopes(raw.scopes, id) };
 }
 
 function parseRbacYaml(content: string): RawRbacFile | null {

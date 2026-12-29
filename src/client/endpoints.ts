@@ -18,17 +18,33 @@ export const OCI_AUTH_BASE_URL = 'https://auth.docker.io';
 export const OCI_REGISTRY_BASE_URL = 'https://registry-1.docker.io';
 
 const RETIRED_PATTERNS: readonly RegExp[] = [
-  /^\/v2\/namespaces\/[^/]+\/delete-images(?:\/|$)/,
-  /^\/v2\/namespaces\/[^/]+\/repositories\/[^/]+\/images(?:\/|$)/,
-  /^\/v2\/namespaces\/[^/]+\/repositories\/[^/]+\/images-summary(?:\/|$)/,
+  /^\/v2\/namespaces\/[^/]+\/delete-images(?:\/|$)/i,
+  /^\/v2\/namespaces\/[^/]+\/repositories\/[^/]+\/images(?:\/|$)/i,
+  /^\/v2\/namespaces\/[^/]+\/repositories\/[^/]+\/images-summary(?:\/|$)/i,
 ];
 
+function decodePathSafely(rawPath: string): string {
+  try {
+    return decodeURIComponent(rawPath);
+  } catch {
+    return rawPath;
+  }
+}
+
+function normalizeEndpointPath(endpointPath: string): string {
+  const withoutQuery = endpointPath.split(/[?#]/)[0]!;
+  const decoded = decodePathSafely(withoutQuery);
+  const collapsed = decoded.replace(/\/+/g, '/');
+  const prefixed = collapsed.startsWith('/') ? collapsed : `/${collapsed}`;
+  return new URL(prefixed, HUB_API_BASE_URL).pathname.replace(/\/+/g, '/');
+}
+
 export function assertNotRetiredEndpoint(endpointPath: string): void {
-  const pathOnly = endpointPath.split('?')[0]!;
-  if (RETIRED_PATTERNS.some((pattern) => pattern.test(pathOnly))) {
+  const normalized = normalizeEndpointPath(endpointPath);
+  if (RETIRED_PATTERNS.some((pattern) => pattern.test(normalized))) {
     throw securityError(
       'RETIRED_ENDPOINT_FORBIDDEN',
-      `Retired Docker Hub Image Management endpoint "${pathOnly}" is permanently blocked (removed Dec 2023).`
+      `Retired Docker Hub Image Management endpoint "${normalized}" is permanently blocked (removed Dec 2023).`
     );
   }
 }

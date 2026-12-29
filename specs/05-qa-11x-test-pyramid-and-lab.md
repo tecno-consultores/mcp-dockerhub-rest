@@ -16,8 +16,9 @@
 | **L2 — Tipos & Complejidad** | `tsc --noEmit` (estricto), ESLint `complexity <= 5`, `sonarjs/cognitive-complexity <= 5`, `max-params <= 4`, `max-depth <= 3` | `100%` PASS |
 | **L3 — Unitaria & Seguridad** | `vitest` con cobertura `v8` (`perFile: true`, incluyendo `src/index.ts`) | `>= 95%` líneas, sentencias, ramas y funciones en **cada archivo** |
 | **L5 — Protocolo MCP & Integración Real** | `InMemoryTransport` + `Client` del SDK MCP (`QA-CONTRACT-SDK-01`), subprocesos reales vía symlink CLI + HTTP/stdio + cross-process Safe Mode (`cliSubprocessReal.test.ts`), red real timeout/307/chunked/DNS-rebinding (`networkRealWorld.test.ts`) y pruebas conductuales de scripts (`scriptsAndInfra.test.ts`) | `36/36` tools, `4/4` resources, `4/4` prompts, trazabilidad literal `REQ-001..REQ-030` |
-| **L8 — Mutación** | Stryker Mutator sobre los módulos críticos (`src/security/*`, `src/config/env.ts`, `src/client/{endpoints,circuitBreaker,rateLimiter}.ts`, `src/services/{pruneService,safePlanExecutor,snapshotHelper}.ts`, `src/http/{auth,middleware,metrics}.ts`, `src/mcp/outputEnvelope.ts`) | **`MSI >= 80%`** |
-| **L13 — Trimodal & Frontera Runtime** | `tests/unit/trimodalInvariants.test.ts` (estados Virgin/Nominal/Degraded + chequeo negativo de cero `devDependencies` en `dist/`) | `100%` PASS |
+| **L8 — Mutación** | Stryker Mutator sobre `27` módulos críticos (`src/security/*`, `src/config/{env,inventory}.ts`, `src/client/{endpoints,circuitBreaker,rateLimiter}.ts`, `src/services/{pruneService,safePlanExecutor,snapshotHelper,webhookService,postureRules,postureService}.ts`, `src/http/{auth,middleware,metrics,streamableServer}.ts`, `src/mcp/outputEnvelope.ts`) | **`MSI >= 80%`** |
+| **L13 — Trimodal & Frontera Runtime** | `tests/unit/trimodalInvariants.test.ts` (estados Virgin/Nominal/Degraded + verificación estricta de que `dist/**/*.js` solo importe dependencias declaradas en `package.json#dependencies`) | `100%` PASS |
+| **L14 — Property-Based, Metamórfico & Fuzzing** | `tests/unit/propertyAndFuzz.test.ts` (PRNG determinista con semilla: fuzzing de validadores, redacción no mutante `SEC-06`, paridad metamórfica IPv4/`::ffff:`, invariancia de canonización JSON/HMAC, límite exacto UTF-8 `<= maxBytes` y grafos D2/D3) | `100%` PASS |
 | **Seguridad Supply Chain & Pack** | `pnpm audit --prod --audit-level=high`, Trivy CVE, `pnpm pack --dry-run` + smoke aislado del `.tgz` vía symlink (`QA-DOCKER-LOCK-01`, `QA-CLI-TTY-01`) | `0` HIGH/CRITICAL, CLI `--help` exit `0` en `<= 5s` |
 | **Arquitectura & Conformidad** | `validate_calm_architecture`, `audit_test_pyramid_gaps`, `audit_security_stig_owasp`, `certify_11x_gate` | `0` `MUST` pendientes (`30/30` PASS) |
 
@@ -33,9 +34,9 @@ Para cumplir la regla Anti-Silo y `QA-MOCK-PARITY-01` sin depender de internet n
 
 ---
 
-## 3. Plan de Laboratorio Ground-Truth (`mcp-dockerhub-lab`, Ola 3)
+## 3. Laboratorio Ground-Truth (`mcp-dockerhub-lab`, Operativo)
 
-Siguiendo la paridad exacta con `mcp-proxmox-lab`, `mcp-mikrotik-lab` y `myapt-lab` (`QA-LAB-11X-STD`, Zero-Footprint SHA-256, `--network none`, `--json <= 2 KB`, `0` ANSI), el repositorio hermano futuro `tecno-consultores/mcp-dockerhub-lab` ejecutará al menos **6 escenarios trimodales/adversariales**:
+Siguiendo la paridad exacta con `mcp-proxmox-lab`, `mcp-mikrotik-lab` y `myapt-lab` (`QA-LAB-11X-STD`, Zero-Footprint SHA-256, `--network none`, `--json <= 2 KB`, `0` ANSI), el repositorio hermano dedicado `../mcp-dockerhub-lab` ejecuta **6 escenarios trimodales/adversariales**:
 
 1. **Escenario A (Virgin / Unauthenticated):** Arranque en TTY (`QA-CLI-TTY-01`), rechazo de flags secretos en texto plano (exit `6`), inventario con permisos `0644` o symlink bloqueado (exit `6`), búsqueda pública/modo offline `DOCKERHUB_OFFLINE=true`.
 2. **Escenario B (Nominal `sre-ro`):** Descubrimiento de repos, listado/comparación de tags, inspección de índice multi-arch OCI, verificación `hub_verify_ops11x_digest` (`N-1` presente) y exportación SARIF 2.1.0 `0600` + `.sha256`.
@@ -100,7 +101,8 @@ Debe cumplir `$schema: "https://static.modelcontextprotocol.io/schemas/2025-12-1
         { "name": "DOCKERHUB_INVENTORY_FILE", "description": "Optional chmod 0600 YAML/JSON multi-account inventory path (*_env refs only)", "isRequired": false, "isSecret": false },
         { "name": "DOCKERHUB_DEFAULT_NAMESPACE", "description": "Optional default Docker Hub namespace for repository operations", "isRequired": false, "isSecret": false },
         { "name": "DOCKERHUB_PROFILE", "description": "Scoped toolset profile: sre-ro (default), release-ops, admin-ops, or full", "isRequired": false, "isSecret": false, "default": "sre-ro" },
-        { "name": "DOCKERHUB_ALLOW_WRITES", "description": "Global mutation gate (false by default; also requires per-account allow_writes: true)", "isRequired": false, "isSecret": false, "default": "false" }
+        { "name": "DOCKERHUB_ALLOW_WRITES", "description": "Global mutation gate (false by default; also requires per-account allow_writes: true)", "isRequired": false, "isSecret": false, "default": "false" },
+        { "name": "DOCKERHUB_DATA_DIR", "description": "Explicit base directory confining SARIF/snapshot/baseline file I/O (required fail-closed over Streamable HTTP)", "isRequired": false, "isSecret": false }
       ]
     }
   ]

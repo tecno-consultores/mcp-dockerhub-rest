@@ -31,9 +31,9 @@ const SENSITIVE_KEYS = new Set<string>([
 
 const DOCKER_PAT_RE = /dckr_pat_[A-Za-z0-9_-]+/g;
 const DOCKER_OAT_RE = /dckr_oat_[A-Za-z0-9_-]+/g;
-const BEARER_RE = /\bBearer\s+[a-z0-9._~+/=-]+/gi;
+const BEARER_RE = /\bBearer\s+[^\s"']+/gi;
 const BASIC_RE = /\bBasic\s+[a-z0-9+/=]+/gi;
-const JWT_RE = /\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g;
+const JWT_RE = /\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])/g;
 const URL_USERINFO_RE = /(https?:\/\/)([^/\s@]+)@/gi;
 const URL_QUERY_SECRET_RE =
   /([?&](?:token|secret|access_token|refresh_token|password|key|api_key|webhook_secret|auth)=)([^&#\s]+)/gi;

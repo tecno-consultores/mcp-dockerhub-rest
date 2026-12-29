@@ -212,5 +212,28 @@ describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowl
     );
     expect(smokeScript).toContain('execFileSync("pnpm", ["add", "--ignore-scripts"');
     expect(smokeScript).not.toContain('execFileSync("npm", ["install"');
+    expect(smokeScript).toContain('QA_MAX_CONCURRENT_CONTAINERS');
+    expect(smokeScript).toContain('--read-only');
+    expect(smokeScript).toContain('--init');
+    expect(smokeScript).toContain('expected 401');
+    expect(smokeScript).toContain('mcp_http_requests_total');
+
+    expect(pubScript).toContain('reg_masks');
+
+    const gitignore = fs.readFileSync(path.join(REPO_ROOT, '.gitignore'), 'utf8');
+    expect(gitignore).toContain('accounts.yml');
+    expect(gitignore).toContain('rbac.yml');
+    expect(gitignore).toContain('safe-plan-journal.json');
+
+    const badSmokeConc = runBash('scripts/smoke-npmjs-install.sh', ['1.1.0'], {
+      QA_MAX_CONCURRENT_CONTAINERS: '2',
+    });
+    expect(badSmokeConc.status).toBe(2);
+    const badSmokeExtra = runBash('scripts/smoke-npmjs-install.sh', ['1.1.0', 'extra']);
+    expect(badSmokeExtra.status).toBe(2);
+    const badSmokeMissingTgz = runBash('scripts/smoke-npmjs-install.sh', [], {
+      SMOKE_LOCAL_TGZ: path.join(sandboxDir, 'does-not-exist.tgz'),
+    });
+    expect(badSmokeMissingTgz.status).toBe(2);
   });
 });

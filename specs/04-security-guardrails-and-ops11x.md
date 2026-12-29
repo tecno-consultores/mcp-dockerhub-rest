@@ -40,13 +40,15 @@ Toda operación destructiva sigue un protocolo obligatorio de **2 fases** (nunca
        "action": "prune_tags",
        "repository": "sinfallas/base-ops-11x",
        "targets": [
-         { "tag": "dev-2026-09-01", "digest": "sha256:...", "size_bytes": 149210112 }
+         { "id": "dev-2026-09-01", "digest": "sha256:...", "size_bytes": 149210112 }
        ],
        "skipped_protected": [
-         { "tag": "latest", "reason": "D2_PROTECTED_LATEST" },
-         { "tag": "1.1.2", "reason": "D3_IMMUTABLE_TAG" },
-         { "tag": "1.1.1", "reason": "D2_PROTECTED_N_MINUS_1" }
+         { "target": "latest", "reason": "D2_PROTECTED_LATEST" },
+         { "target": "1.1.2", "reason": "D3_IMMUTABLE_TAG" },
+         { "target": "1.1.1", "reason": "D2_PROTECTED_N_MINUS_1" }
        ],
+       "warnings": [],
+       "estimated_reclaim_bytes": 149210112,
        "issued_at": "2026-12-24T01:40:00Z",
        "expires_at": "2026-12-24T01:45:00Z",
        "signature": "hmac-sha256:..."
@@ -74,12 +76,12 @@ Toda operación destructiva sigue un protocolo obligatorio de **2 fases** (nunca
 | `HUB-SEC-004` | HIGH | Ausencia de digest distinto `N-1` retenido para rollback (`OPS-BACKUP-BEFORE-MUTATE-01`) |
 | `HUB-SEC-005` | MEDIUM | Tags obsoletos/no descargados (`tag_last_pulled > 90 días` o nunca descargados con `> 30 días`) |
 | `HUB-SEC-006` | MEDIUM | Acumulación excesiva de tags efímeros (`dev-*`, `pr-*`, `tmp-*`, `> 25` tags sin poda) |
-| `HUB-SEC-007` | HIGH | Webhook apuntando a URL no HTTPS (`http://`) o con secretos/tokens visibles en query string |
+| `HUB-SEC-007` | HIGH | Webhook apuntando a URL no HTTPS (`http://`), con userinfo incrustado (`https://user:pass@`) o con secretos/tokens visibles en query string |
 | `HUB-SEC-008` | MEDIUM | Imagen publicada solo en una arquitectura (`linux/amd64` sin `linux/arm64` — aviso informativo) |
 | `HUB-SEC-009` | MEDIUM | Manifiesto OCI sin etiquetas estándar `org.opencontainers.image.{source,revision,version}` |
 | `HUB-SEC-010` | LOW | Ausencia de attestations / SBOM / firmas OCI detectables vía Referrers o índice BuildKit |
 | `HUB-SEC-011` | HIGH | PAT/OAT activo sin fecha de expiración o con permisos `Delete`/`Admin` sobredimensionados |
-| `HUB-SEC-012` | MEDIUM | PAT/OAT inactivo sin uso por `> 90 días` (candidato a revocación) |
+| `HUB-SEC-012` | MEDIUM | PAT/OAT activo inactivo por `> 90 días` (por `last_used` o nunca usado con `created_at > 90 días`, cubriendo PATs y OATs de organización) |
 | `HUB-SEC-013` | MEDIUM | Repositorio sin descripción corta ni README (`full_description` vacío) |
 | `HUB-SEC-014` | LOW | Imagen supera umbral de tamaño configurado (`> 1024 MiB` comprimidos) |
 | `HUB-SEC-015` | HIGH | Cuenta operando sin `DOCKERHUB_PROTECTED_REPOS` configurados estando `allow_writes=true` |

@@ -6,6 +6,7 @@ import { securityError, validationError } from '../security/errors.js';
 import { readSecureFileUtf8 } from '../security/fileGuard.js';
 import { resolveConfinedPath } from '../security/pathConfinement.js';
 import { canonicalJson } from '../security/safeMode.js';
+import { compareCodeUnits } from '../utils/compact.js';
 import type { HubRepoRecord, HubTagRecord, ServiceContext } from './types.js';
 
 export interface RepoSnapshotState {
@@ -37,7 +38,7 @@ export function sha256Hex(content: string): string {
 
 export function buildTagDigestMap(tags: readonly HubTagRecord[]): Record<string, string> {
   const map: Record<string, string> = {};
-  const sorted = [...tags].sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = [...tags].sort((a, b) => compareCodeUnits(a.name, b.name));
   for (const tag of sorted) {
     map[tag.name] = tag.digest ?? 'unknown';
   }

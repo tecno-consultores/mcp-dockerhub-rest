@@ -24,7 +24,7 @@ import { writeAtomicFile0600 } from '../../src/security/fileGuard.js';
 import { matchesCidr, parseIpv6ToBigInt } from '../../src/security/ipRange.js';
 import { resolveConfinedPath } from '../../src/security/pathConfinement.js';
 import { SafePlanJournal } from '../../src/security/safePlanJournal.js';
-import { safeFetch } from '../../src/security/ssrfGuard.js';
+import { createSsrfSafeLookup, safeFetch } from '../../src/security/ssrfGuard.js';
 import { searchPublicRepositories } from '../../src/services/accountService.js';
 import { diffNamespaceState } from '../../src/services/complianceService.js';
 import { auditSecurityPosture } from '../../src/services/postureService.js';
@@ -434,26 +434,40 @@ describe('Wave C Real-Behavior Edge Coverage & Resilience Contracts (perFile >= 
     );
     expect(res204.bodyText).toBe('');
 
+    // Exercise default pinned agent & custom lookup with pre-aborted signal (0 live network egress!)
     await expect(
       safeFetch(
         'https://93.184.216.34/webhook-test',
-        { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+          signal: AbortSignal.abort(new Error('local-deterministic-abort')),
+        },
         { purpose: 'webhook', timeoutMs: 250 }
       )
     ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
 
-    // Custom DNS resolver with real undici.Agent exercises dispatchLookupResult on public IP
-    await expect(
-      safeFetch(
-        'https://hub.docker.com/v2/',
-        { method: 'GET' },
-        {
-          purpose: 'hub',
-          timeoutMs: 250,
-          dnsResolver: async () => [{ address: '93.184.216.34' }],
+    const safeLookup = createSsrfSafeLookup(async () => [{ address: '93.184.216.34' }]);
+    const singleRes = await new Promise<{ address: string; family?: number }>((resolve, reject) => {
+      safeLookup('hub.docker.com', { all: false }, (err, address, family) => {
+        if (err) reject(err);
+        else {
+          resolve({
+            address: typeof address === 'string' ? address : '',
+            ...(family !== undefined ? { family } : {}),
+          });
         }
-      )
-    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+      });
+    });
+    expect(singleRes).toEqual({ address: '93.184.216.34', family: 4 });
+    const allRes = await new Promise<unknown>((resolve, reject) => {
+      safeLookup('hub.docker.com', { all: true }, (err, addresses) => {
+        if (err) reject(err);
+        else resolve(addresses);
+      });
+    });
+    expect(allRes).toEqual([{ address: '93.184.216.34', family: 4 }]);
 
     // snapshotHelper over HTTP with DOCKERHUB_DATA_DIR + tag without digest + removed repo drift
     const httpDataDir = path.join(tmpDir, 'snap-http-data');

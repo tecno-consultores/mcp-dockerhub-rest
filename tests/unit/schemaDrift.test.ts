@@ -32,6 +32,7 @@ describe('REQ-024, REQ-025 & REQ-026: Manifest Parity, SKILL.md Budget, Offline 
         identifier: string;
         version: string;
         transport: { type: string };
+        packageArguments: Array<{ type: string; value?: string; name?: string }>;
         environmentVariables: Array<{ name: string; isSecret: boolean }>;
       }>;
     };
@@ -64,6 +65,10 @@ describe('REQ-024, REQ-025 & REQ-026: Manifest Parity, SKILL.md Budget, Offline 
     expect(srv.packages[0]?.identifier).toBe(pkg.name);
     expect(srv.packages[0]?.version).toBe(pkg.version);
     expect(srv.packages[0]?.transport.type).toBe('stdio');
+    expect(srv.packages[0]?.packageArguments).toEqual([
+      { type: 'positional', value: 'serve' },
+      { type: 'named', name: '--stdio' },
+    ]);
     const tokVar = srv.packages[0]?.environmentVariables.find((v) => v.name === 'DOCKERHUB_TOKEN');
     expect(tokVar?.isSecret).toBe(true);
     const dataDirVar = srv.packages[0]?.environmentVariables.find(

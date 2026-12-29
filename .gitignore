@@ -36,6 +36,9 @@ reports/
 *.sarif.sha256
 *.ndjson
 accounts.yaml
+accounts.yml
 accounts.json
 rbac.yaml
+rbac.yml
 rbac.json
+safe-plan-journal.json

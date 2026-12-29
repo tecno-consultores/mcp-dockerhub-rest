@@ -242,8 +242,8 @@ describe('Wave 1 Config, Profiles & Split-Credential Inventory (REQ-001, REQ-002
         '    username: acme',
         '    token_env: TEST_MIN_PAT',
         '    token_uuid_env: UNSET_UUID_VAR',
-        '  nouser:',
-        '    token_env: TEST_MIN_PAT',
+        '  anon:',
+        '    account_type: anonymous',
       ].join('\n')
     );
     const minCfg = loadRuntimeConfig({
@@ -253,7 +253,7 @@ describe('Wave 1 Config, Profiles & Split-Credential Inventory (REQ-001, REQ-002
     expect(minCfg.defaultAccountId).toBe('minimal');
     expect(minCfg.accounts.get('minimal')?.defaultNamespace).toBe('acme');
     expect(minCfg.accounts.get('minimal')?.tokenUuid).toBeUndefined();
-    expect(minCfg.accounts.get('nouser')?.defaultNamespace).toBeUndefined();
+    expect(minCfg.accounts.get('anon')?.defaultNamespace).toBeUndefined();
 
     const simpleSingle = loadRuntimeConfig({
       DOCKERHUB_USERNAME: 'acme',

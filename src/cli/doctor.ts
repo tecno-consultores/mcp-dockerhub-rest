@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import { HubEndpoints } from '../client/endpoints.js';
 import type { HubClientDeps } from '../client/hubClient.js';
 import type { OciClientDeps } from '../client/ociClient.js';
+import { parseBoolFlag } from '../config/env.js';
 import { loadRuntimeConfig } from '../config/inventory.js';
 import { createServiceContext } from '../mcp/server.js';
 import { redactErrorMessage } from '../security/redactor.js';
@@ -244,7 +245,7 @@ export async function runUpgradeCommand(
   env: NodeJS.ProcessEnv = process.env,
   deps: UpdateCheckDeps = {}
 ) {
-  const offline = options.offline === true || env['DOCKERHUB_OFFLINE'] === 'true';
+  const offline = options.offline === true || parseBoolFlag(env['DOCKERHUB_OFFLINE'], false);
   const dryRun = options.dryRun === true;
   const npxCacheDir = deps.npxCacheDir ?? path.join(os.homedir(), '.npm', '_npx');
   const cacheResult = purgeNpxCache(npxCacheDir, dryRun);

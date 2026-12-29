@@ -316,7 +316,7 @@ describe('Wave 3 & v1.1.0 Hardened Stateless Streamable HTTP (REQ-021, REQ-027)'
       host: '127.0.0.1',
       port: 0,
       readLimitPerMin: 20,
-      mutateLimitPerMin: 3,
+      mutateLimitPerMin: 4,
       auth: {
         staticToken: adminTok,
         rbacFile: rbacPath,
@@ -572,6 +572,50 @@ describe('Wave 3 & v1.1.0 Hardened Stateless Streamable HTTP (REQ-021, REQ-027)'
       expect(sarifOk.status).toBe(200);
       expect(fs.existsSync(path.join(dataDir, 'http-out.sarif'))).toBe(true);
 
+      // Live HTTP path traversal attempt escapes DOCKERHUB_DATA_DIR -> blocked fail-closed
+      const sarifTraversal = await fetch(`${started.url}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${adminTok}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 202,
+          method: 'tools/call',
+          params: {
+            name: 'hub_export_compliance_sarif',
+            arguments: { namespace: 'acme', output_path: '../escape.sarif' },
+          },
+        }),
+      });
+      const traversalText = await sarifTraversal.text();
+      expect(traversalText).toContain('FILE_PERMISSION_ERROR');
+      expect(fs.existsSync(path.join(tmpDir, 'escape.sarif'))).toBe(false);
+
+      // Read-only principal blocked from hub_diff_namespace_state snapshot writes over HTTP
+      const diffWriteDenied = await fetch(`${started.url}/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${roTok}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 203,
+          method: 'tools/call',
+          params: {
+            name: 'hub_diff_namespace_state',
+            arguments: { namespace: 'acme', save_snapshot_path: 'ro-blocked.json' },
+          },
+        }),
+      });
+      expect(diffWriteDenied.status).toBe(403);
+      expect(await diffWriteDenied.text()).toContain('Insufficient RBAC scope');
+      expect(fs.existsSync(path.join(dataDir, 'ro-blocked.json'))).toBe(false);
+
       // Mutate rate limit (limit=3; 1 used by sarifOk + 2 mutBody below -> 4th call returns 429)
       const mutBody = JSON.stringify({
         jsonrpc: '2.0',
@@ -675,6 +719,24 @@ describe('Wave 3 & v1.1.0 Hardened Stateless Streamable HTTP (REQ-021, REQ-027)'
       expect(denied.status).toBe(403);
     } finally {
       await strictStarted.close();
+    }
+
+    // Separate server with strict disallowed CIDR list -> enforces live 403 client IP denial
+    const strictCidrSrv = new HardenedStreamableHttpServer({
+      runtime,
+      port: 0,
+      allowedHosts: ['127.0.0.1', 'localhost'],
+      allowedCidrs: ['10.254.0.0/16'],
+      auth: { staticToken: adminTok },
+    });
+    const strictCidrStarted = await strictCidrSrv.start();
+    try {
+      const deniedCidr = await fetch(`${strictCidrStarted.url}/healthz`, {
+        headers: { authorization: `Bearer ${adminTok}` },
+      });
+      expect(deniedCidr.status).toBe(403);
+    } finally {
+      await strictCidrStarted.close();
     }
   });
 });

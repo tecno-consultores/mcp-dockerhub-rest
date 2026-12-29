@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import * as crypto from 'node:crypto';
-import { definedFields } from '../utils/compact.js';
+import { compareCodeUnits, definedFields } from '../utils/compact.js';
 import { configError, securityError } from './errors.js';
 import { SafePlanJournal } from './safePlanJournal.js';
 
@@ -91,7 +91,7 @@ function canonicalizeValue(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) return value;
   const record = value as Record<string, unknown>;
   const sorted: Record<string, unknown> = {};
-  for (const key of Object.keys(record).sort((a, b) => a.localeCompare(b))) {
+  for (const key of Object.keys(record).sort(compareCodeUnits)) {
     sorted[key] = canonicalizeValue(record[key]);
   }
   return sorted;
@@ -254,7 +254,7 @@ export class HybridSafeModePlanner {
     }
     const inMemory = this.plans.get(rawPlan.plan_id);
     if (inMemory) {
-      this.assertRecordExecutable(inMemory, rawPlan.signature, expectedAccount);
+      this.assertInMemoryPlanMatches(inMemory, rawPlan, expectedAccount);
       return { plan: inMemory.plan, expiresAtMs: inMemory.expiresAtMs };
     }
     if (!this.hasExplicitSecret) {
@@ -310,6 +310,20 @@ export class HybridSafeModePlanner {
       throw securityError(
         'SAFE_PLAN_INVALID',
         `Invalid HMAC signature for plan "${plan.plan_id}".`
+      );
+    }
+  }
+
+  private assertInMemoryPlanMatches(
+    record: StoredPlanRecord,
+    rawPlan: SignedSafePlan,
+    expectedAccount: string
+  ): void {
+    this.assertRecordExecutable(record, rawPlan.signature, expectedAccount);
+    if (canonicalJson(stripSignature(rawPlan)) !== canonicalJson(stripSignature(record.plan))) {
+      throw securityError(
+        'SAFE_PLAN_INVALID',
+        `Safe Mode plan "${rawPlan.plan_id}" payload does not match signed record.`
       );
     }
   }

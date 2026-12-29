@@ -7,7 +7,7 @@ import { writeAtomicFile0600 } from '../security/fileGuard.js';
 import { resolveConfinedPath } from '../security/pathConfinement.js';
 import { redactValue } from '../security/redactor.js';
 import { validateNamespace } from '../security/validators.js';
-import { definedFields } from '../utils/compact.js';
+import { compareCodeUnits, definedFields } from '../utils/compact.js';
 import { PACKAGE_NAME, PACKAGE_VERSION } from '../version.js';
 import {
   auditSecurityPosture,
@@ -42,6 +42,8 @@ export interface ExportSarifInput {
   readonly account?: string;
   readonly namespace: string;
   readonly repository?: string;
+  readonly baselineFile?: string;
+  readonly ed25519PublicKeyFile?: string;
   readonly outputPath: string;
 }
 
@@ -74,7 +76,7 @@ export async function diffNamespaceState(ctx: ServiceContext, input: DiffNamespa
     limit: SNAPSHOT_REPO_LIMIT,
   });
   const repoStates: RepoSnapshotState[] = [];
-  for (const repo of [...reposPage.items].sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const repo of [...reposPage.items].sort((a, b) => compareCodeUnits(a.name, b.name))) {
     const hydrated = await hydrateRepoDetails(ctx, repo, input.account);
     const tags = (
       await hub.paginate<HubTagRecord>(HubEndpoints.listTags(ns, hydrated.name), {
@@ -159,14 +161,15 @@ function buildSarifDocument(findings: readonly PostureFinding[]) {
 
 export async function exportComplianceSarif(ctx: ServiceContext, input: ExportSarifInput) {
   const safeOutputPath = confineWritePath(ctx, input.outputPath);
-  const audit = await auditSecurityPosture(
-    ctx,
-    definedFields({
+  const audit = await auditSecurityPosture(ctx, {
+    namespace: input.namespace,
+    ...definedFields({
       account: input.account,
-      namespace: input.namespace,
       repository: input.repository,
-    }) as { readonly namespace: string; readonly account?: string; readonly repository?: string }
-  );
+      baselineFile: input.baselineFile,
+      ed25519PublicKeyFile: input.ed25519PublicKeyFile,
+    }),
+  });
   const sarif = buildSarifDocument(audit.findings);
   const serialized = `${JSON.stringify(sarif, null, 2)}\n`;
   const sarifPath = writeAtomicFile0600(safeOutputPath, serialized);

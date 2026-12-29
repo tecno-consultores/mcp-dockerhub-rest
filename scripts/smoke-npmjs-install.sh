@@ -16,6 +16,17 @@ if [[ "${EUID}" -eq 0 ]] && [ ! -f /.dockerenv ]; then
   exit 1
 fi
 
+QA_MAX_CONCURRENT_CONTAINERS="${QA_MAX_CONCURRENT_CONTAINERS:-1}"
+if [ "${QA_MAX_CONCURRENT_CONTAINERS}" != "1" ]; then
+  echo "ERROR: Rule Zero requires QA_MAX_CONCURRENT_CONTAINERS=1." >&2
+  exit 2
+fi
+
+if [ "$#" -gt 1 ]; then
+  echo "ERROR: Unexpected extra argument '$2'." >&2
+  exit 2
+fi
+
 case "${1:-}" in
   -h | --help)
     cat <<'EOF'
@@ -207,6 +218,12 @@ async function checkHttpMode() {
         reject(new Error(`HTTP exited early (${code}): ${stderrBuf}`));
       });
     });
+    const unauth = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/list", params: {} }),
+    });
+    if (unauth.status !== 401) throw new Error(`HTTP unauth /mcp returned ${unauth.status}, expected 401`);
     const health = await fetch(`${baseUrl}/healthz`, { headers: { authorization: `Bearer ${token}` } });
     if (health.status !== 200) throw new Error(`HTTP /healthz returned ${health.status}`);
     const mcp = await fetch(`${baseUrl}/mcp`, {
@@ -219,8 +236,16 @@ async function checkHttpMode() {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hub_whoami", arguments: {} } }),
     });
     if (mcp.status !== 200) throw new Error(`HTTP /mcp returned ${mcp.status}`);
+    const mcpJson = await mcp.json();
+    if (!mcpJson?.result || mcpJson.result.isError) {
+      throw new Error(`HTTP /mcp hub_whoami returned invalid/error payload: ${JSON.stringify(mcpJson)}`);
+    }
     const metrics = await fetch(`${baseUrl}/metrics`, { headers: { authorization: `Bearer ${token}` } });
     if (metrics.status !== 200) throw new Error(`HTTP /metrics returned ${metrics.status}`);
+    const metricsText = await metrics.text();
+    if (!metricsText.includes("mcp_http_requests_total")) {
+      throw new Error("HTTP /metrics missing mcp_http_requests_total counter");
+    }
     const exitCode = await new Promise((resolve) => {
       child.once("exit", (code) => resolve(code));
       child.kill("SIGTERM");
@@ -276,15 +301,25 @@ async function checkHttpMode() {
 
 DOCKER_EXTRA_ARGS=()
 if [ -n "${SMOKE_LOCAL_TGZ:-}" ]; then
-  echo "▶ Running offline Docker smoke test against local tarball ${SMOKE_LOCAL_TGZ}..."
+  if [ ! -f "${SMOKE_LOCAL_TGZ}" ] || [ -L "${SMOKE_LOCAL_TGZ}" ]; then
+    echo "ERROR: SMOKE_LOCAL_TGZ must be an existing non-symlink tarball file: '${SMOKE_LOCAL_TGZ}'" >&2
+    exit 2
+  fi
+  RESOLVED_TGZ="$(cd -P "$(dirname "${SMOKE_LOCAL_TGZ}")" && pwd)/$(basename "${SMOKE_LOCAL_TGZ}")"
+  echo "▶ Running offline Docker smoke test against local tarball ${RESOLVED_TGZ}..."
   DOCKER_EXTRA_ARGS+=(
     --network none
-    -v "${SMOKE_LOCAL_TGZ}:/tmp/local-pkg.tgz:ro"
+    -v "${RESOLVED_TGZ}:/tmp/local-pkg.tgz:ro"
     -e "SMOKE_LOCAL_TGZ=/tmp/local-pkg.tgz"
   )
   if [ -n "${SMOKE_LOCAL_NODE_MODULES:-}" ]; then
+    if [ ! -d "${SMOKE_LOCAL_NODE_MODULES}" ]; then
+      echo "ERROR: SMOKE_LOCAL_NODE_MODULES must be an existing directory: '${SMOKE_LOCAL_NODE_MODULES}'" >&2
+      exit 2
+    fi
+    RESOLVED_NM="$(cd -P "${SMOKE_LOCAL_NODE_MODULES}" && pwd)"
     DOCKER_EXTRA_ARGS+=(
-      -v "${SMOKE_LOCAL_NODE_MODULES}:/tmp/local-nm:ro"
+      -v "${RESOLVED_NM}:/tmp/local-nm:ro"
       -e "SMOKE_LOCAL_NODE_MODULES=/tmp/local-nm"
     )
   fi
@@ -292,7 +327,9 @@ else
   echo "▶ Running clean-room npmjs install smoke test for @sinfallas/mcp-dockerhub-rest@${PKG_TAG}..."
 fi
 
-docker run --rm --restart=no \
+docker run --rm --restart=no --init \
+  --read-only \
+  --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m \
   --memory=2g --cpus=2.0 --pids-limit=256 \
   --security-opt=no-new-privileges:true --cap-drop=ALL \
   -u "${QA_UID}:${QA_GID}" \

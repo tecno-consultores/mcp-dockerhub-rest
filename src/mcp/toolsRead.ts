@@ -506,6 +506,8 @@ function buildSecOpsReadTools(): ToolDefinition[] {
         account: OPT_ACCOUNT,
         namespace: z.string().min(2).max(255),
         repository: z.string().min(1).max(255).optional(),
+        baseline_file: z.string().min(1).optional(),
+        ed25519_public_key_file: z.string().min(1).optional(),
         output_path: z.string().min(1),
       },
       handler: (args, ctx) =>
@@ -515,6 +517,8 @@ function buildSecOpsReadTools(): ToolDefinition[] {
           ...definedFields({
             account: args['account'] as string | undefined,
             repository: args['repository'] as string | undefined,
+            baselineFile: args['baseline_file'] as string | undefined,
+            ed25519PublicKeyFile: args['ed25519_public_key_file'] as string | undefined,
           }),
         }),
     },

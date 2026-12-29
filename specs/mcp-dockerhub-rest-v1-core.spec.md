@@ -7,7 +7,7 @@
 - **Status:** `APPROVED`
 - **Origin:** `FORWARD`
 - **Scope:** `src/`, `schemas/`, `architecture/`, `package.json`, `server.json`, `scripts/`, `tests/`
-- **Updated:** `2026-12-27`
+- **Updated:** `2026-12-29`
 - **Repository:** `tecno-consultores/mcp-dockerhub-rest` (`MIT`, público)
 - **Package:** `@sinfallas/mcp-dockerhub-rest` (`v1.1.0`, `Node.js >= 20.19.0`, TypeScript estricto, distribución `npmjs` + Official MCP Registry)
 - **Ecosystem Alignment:** Familia `Ops-11X` (hermano *standalone* zero-trust de `@sinfallas/mcp-proxmox-rest`, `@sinfallas/mcp-mikrotik-rest` y `@sinfallas/mcp-nginx-proxy-manager`; `0` acoplamiento de código con `ops-11x` o `qa-11x`)
@@ -66,7 +66,7 @@
   2. Validar en `hub_verify_ops11x_digest` que un digest `@sha256:` objetivo existe en `registry-1.docker.io` (previniendo `OPS-IMG-SYNTHETIC-DIGEST`) y que existe al menos un digest distinto `N-1` retenido en el repositorio (`OPS-BACKUP-BEFORE-MUTATE-01`);
   3. Escribir instantáneas de *drift* y reportes **SARIF 2.1.0** redactados (`SEC-06`) de forma atómica con permisos `0600` y archivo `.sha256` acompañante, listos para ingestión en `qa-11x-hub` y `ops-11x`.
 - **REQ-021** `[MUST]` (`Optional`): DONDE se inicie el servidor en modo Stateless Streamable HTTP (`serve --transport http`), EL SISTEMA DEBE exigir autenticación fail-closed (Static Bearer `>= 32` chars, archivo RBAC YAML `0600` o JWT local `ES256`/`RS256`), validar allowlists de `Host`/CIDR, aplicar las `6` cabeceras OWASP OSHP, rechazar cuerpos no JSON (`415`) o `> 256 KiB` (`413`), aplicar *rate limits* separados lectura/mutación (`429`), exponer `/healthz` privado y `/metrics` Prometheus autenticado, y registrar cada llamada en un log de auditoría NDJSON `0600` resistente a symlinks.
-- **REQ-022** `[MUST]` (`Event-driven`): CUANDO se invoque el binario CLI `mcp-dockerhub-rest` sin subcomandos sobre un TTY interactivo (`process.stdin.isTTY && !args.includes('--stdio')`), EL SISTEMA DEBE imprimir ayuda de uso concisa y salir con código `0` en `<= 5000ms` (`QA-CLI-TTY-01`). EL SISTEMA DEBE exponer subcomandos CLI *agent-first* (`serve`, `doctor`, `init-inventory`, `install-skill`, `mcp-config`, `export-compliance`, `repo`, `tag`, `prune`, `audit`, `upgrade`, `completion`) con salida compacta `--json` (y `--quiet-ok <= 512 bytes` en mutaciones exitosas) y rechazar banderas con secretos en texto plano (`--token`, `--pat`, `--oat`, `--password`, `--secret`) con código de salida `6`.
+- **REQ-022** `[MUST]` (`Event-driven`): CUANDO se invoque el binario CLI `mcp-dockerhub-rest` sin subcomandos sobre un TTY interactivo (`process.stdin.isTTY && !args.includes('--stdio')`), EL SISTEMA DEBE imprimir ayuda de uso concisa y salir con código `0` en `<= 5000ms` (`QA-CLI-TTY-01`). EL SISTEMA DEBE exponer subcomandos CLI *agent-first* (`serve`, `doctor`, `init-inventory`, `install-skill`, `mcp-config`, `export-compliance`, `repo`, `tag`, `prune`, `plan`, `audit`, `upgrade`, `completion`) con salida compacta `--json` (y `--quiet-ok <= 512 bytes` en mutaciones exitosas) y rechazar banderas con secretos en texto plano (`--token`, `--pat`, `--oat`, `--password`, `--secret`) con código de salida `6`.
 - **REQ-023** `[SHOULD]` (`Optional`): DONDE se ejecute `doctor --live` o `upgrade`, EL SISTEMA DEBE soportar comprobación de actualizaciones SSRF-safe contra `registry.npmjs.org` (`HTTPS :443`, cuerpo `<= 64 KiB`, DNS público, omisión limpia en `--offline` / `DOCKERHUB_OFFLINE=true`) y sincronización opcional de `SKILL.md` sin mutar credenciales.
 - **REQ-024** `[MUST]` (`Ubiquitous`): EL SISTEMA DEBE ejecutar todas las puertas de calidad Enterprise QA-11X exclusivamente dentro de Docker no-root efímero serializado (`--rm --restart=no --cap-drop=ALL --network none` para suites offline), garantizando `0` advertencias ESLint, complejidad ciclomática `CC <= 5`, cognitiva `<= 5`, `max-params <= 4`, `max-depth <= 3`, cobertura `>= 95%` por archivo (`perFile: true`), mutación Stryker `MSI >= 80%`, `0` hallazgos HIGH/CRITICAL en Trivy/`pnpm audit`, y modelo FINOS CALM válido.
 
@@ -114,33 +114,33 @@ Para entregar la mayor utilidad práctica en v1 sin complejidad innecesaria ni s
 
 | REQ-ID | Priority | Status | Implementation | Verification Test | Notes |
 | :--- | :---: | :---: | :--- | :--- | :--- |
-| REQ-001 | MUST | PASS | `src/version.ts:L12` | `tests/unit/configInventory.test.ts:L36` | Wave 1 — TS strict (`Node >= 20.19.0`), HTTPS-only, zero docker.sock/SSH |
-| REQ-002 | MUST | PASS | `src/config/inventory.ts:L220` | `tests/unit/configInventory.test.ts:L55` | Wave 1 — Single/multi-account split-credential `*_env` config |
-| REQ-003 | MUST | PASS | `src/security/fileGuard.ts:L65` | `tests/unit/securityFoundation.test.ts:L55` | Wave 1 — POSIX `0600`, anti-symlink, atomic writes, exit `6` on cleartext |
-| REQ-004 | MUST | PASS | `src/security/validators.ts:L18` | `tests/unit/securityFoundation.test.ts:L121` | Wave 1 — Strict validators, ReDoS-safe regexes, HTTPS webhook URLs, `SEC-17` |
-| REQ-005 | MUST | PASS | `src/security/redactor.ts:L95` | `tests/unit/securityFoundation.test.ts:L179` | Wave 1 — Fail-closed recursive `SEC-06`/`SEC-10` redactor |
-| REQ-006 | MUST | PASS | `src/security/ssrfGuard.ts:L248` | `tests/unit/securityFoundation.test.ts:L230` | Wave 1 — Allowlist HTTPS `:443`, anti-SSRF DNS, air-gap offline mode |
-| REQ-007 | MUST | PASS | `src/client/hubAuth.ts:L92` | `tests/unit/clientHubOci.test.ts:L124` | Wave 1 — Single-flight `/v2/auth/token`, proactive refresh, scoped OCI Bearer |
-| REQ-008 | MUST | PASS | `src/client/rateLimiter.ts:L64` | `tests/unit/clientHubOci.test.ts:L201` | Wave 1 — Rate-limit tracker, `429 Retry-After` backoff, circuit breaker |
-| REQ-009 | MUST | PASS | `src/client/endpoints.ts:L24` | `tests/unit/clientHubOci.test.ts:L78` | Wave 1 — Hard local block `RETIRED_ENDPOINT_FORBIDDEN` on Dec-2023 routes |
-| REQ-010 | MUST | PASS | `src/client/hubClient.ts:L179` | `tests/unit/clientHubOci.test.ts:L347` | Wave 1 — Bounded auto-pagination (`<= 500`) & compact `<= 16 KiB` envelopes |
-| REQ-011 | MUST | PASS | `src/client/ociClient.ts:L278` | `tests/unit/clientHubOci.test.ts:L384` | Wave 1 — OCI Registry v2 multi-arch manifest/digest/attestation inspect |
-| REQ-012 | MUST | PASS | `src/services/repoService.ts:L62` | `tests/protocol/mcpSdkContract.test.ts:L130` | Wave 2 — Repositories CRUD, private-by-default, `D4` privacy & `D5` delete guards |
-| REQ-013 | MUST | PASS | `src/services/tagService.ts:L48` | `tests/protocol/mcpSdkContract.test.ts:L130` | Wave 2 — Tags & immutable tags lifecycle + per-item batch status |
-| REQ-014 | MUST | PASS | `src/services/tokenOrgService.ts:L51` | `tests/protocol/mcpSdkContract.test.ts:L130` | Wave 2 — Webhooks, PATs/OATs, org groups/members, audit logs, plan gating |
-| REQ-015 | MUST | PASS | `src/security/guardrails.ts:L67` | `tests/unit/guardrailsAndSafeMode.test.ts:L37` | Wave 2 — Read-only default (`sre-ro`) & layered write enablement |
-| REQ-016 | MUST | PASS | `src/security/guardrails.ts:L88` | `tests/unit/guardrailsAndSafeMode.test.ts:L37` | Wave 2 — Layered guardrails `D1`–`D8` (incl. non-overridable `D7`) |
-| REQ-017 | MUST | PASS | `src/security/safeMode.ts:L120` | `tests/unit/guardrailsAndSafeMode.test.ts:L148` | Wave 2 — HMAC-SHA256 Hybrid Safe Mode (`TTL <= 300s`, `timingSafeEqual`, anti-replay) |
-| REQ-018 | MUST | PASS | `src/services/pruneService.ts:L204` | `tests/unit/guardrailsAndSafeMode.test.ts:L207` | Wave 2 — Policy-driven `hub_prune_tags_plan` (`max_delete <= 100`, D1–D3/D8) |
-| REQ-019 | MUST | PASS | `src/mcp/server.ts:L89` | `tests/protocol/mcpSdkContract.test.ts:L62` | Wave 2 — 36 tools (`19/28/35/36`), 4 resources, 4 prompts over `InMemoryTransport` |
-| REQ-020 | MUST | PASS | `src/services/postureService.ts:L220` | `tests/unit/secOpsAndCompliance.test.ts:L46` | Wave 2 + v1.1.0 — `HUB-SEC-001..016` (`postureRules.ts`), Ops-11X digest/N-1 verifier, verified drift, SARIF 2.1.0 `0600` |
-| REQ-021 | MUST | PASS | `src/http/streamableServer.ts:L90` | `tests/unit/httpStreamable.test.ts:L246` | Wave 3 — Hardened Stateless Streamable HTTP, RBAC/JWT, OSHP, `/healthz`, `/metrics` |
-| REQ-022 | MUST | PASS | `src/cli.ts:L357` | `tests/unit/cliCommands.test.ts:L79` | Wave 3 — 12 CLI subcommands, `QA-CLI-TTY-01`, `--json`/`--quiet-ok <= 512 B`, exit `6` |
-| REQ-023 | SHOULD | PASS | `src/cli/doctor.ts:L70` | `tests/unit/cliCommands.test.ts:L213` | Wave 3 — SSRF-guarded `doctor --live` update check & `upgrade` |
-| REQ-024 | MUST | PASS | `scripts/qa.sh:L1` | `tests/unit/schemaDrift.test.ts:L78` | Wave 1–3 + v1.1.0 — Rule Zero Docker QA (`perFile >= 95%` incl. `src/index.ts`, `MSI >= 80%`, `0` Trivy/audit, CALM) |
+| REQ-001 | MUST | PASS | `src/version.ts:L13` | `tests/unit/configInventory.test.ts:L36` | Wave 1 — TS strict (`Node >= 20.19.0`), HTTPS-only, zero docker.sock/SSH |
+| REQ-002 | MUST | PASS | `src/config/inventory.ts:L270` | `tests/unit/configInventory.test.ts:L55` | Wave 1 — Single/multi-account split-credential `*_env` config |
+| REQ-003 | MUST | PASS | `src/security/fileGuard.ts:L96` | `tests/unit/securityFoundation.test.ts:L60` | Wave 1 — POSIX `0600`, anti-symlink, atomic writes, exit `6` on cleartext |
+| REQ-004 | MUST | PASS | `src/security/validators.ts:L25` | `tests/unit/securityFoundation.test.ts:L126` | Wave 1 — Strict validators, ReDoS-safe regexes, HTTPS webhook URLs, `SEC-17` |
+| REQ-005 | MUST | PASS | `src/security/redactor.ts:L106` | `tests/unit/securityFoundation.test.ts:L246` | Wave 1 — Fail-closed recursive `SEC-06`/`SEC-10` redactor |
+| REQ-006 | MUST | PASS | `src/security/ssrfGuard.ts:L412` | `tests/unit/securityFoundation.test.ts:L297` | Wave 1 — Allowlist HTTPS `:443`, anti-SSRF DNS, air-gap offline mode |
+| REQ-007 | MUST | PASS | `src/client/hubAuth.ts:L128` | `tests/unit/clientHubOci.test.ts:L125` | Wave 1 — Single-flight `/v2/auth/token`, proactive refresh, scoped OCI Bearer |
+| REQ-008 | MUST | PASS | `src/client/rateLimiter.ts:L64` | `tests/unit/clientHubOci.test.ts:L202` | Wave 1 — Rate-limit tracker, `429 Retry-After` backoff, circuit breaker |
+| REQ-009 | MUST | PASS | `src/client/endpoints.ts:L42` | `tests/unit/clientHubOci.test.ts:L79` | Wave 1 — Hard local block `RETIRED_ENDPOINT_FORBIDDEN` on Dec-2023 routes (normalized) |
+| REQ-010 | MUST | PASS | `src/client/hubClient.ts:L264` | `tests/unit/clientHubOci.test.ts:L348` | Wave 1 — Bounded auto-pagination (`<= 500`) & compact `<= 16 KiB` envelopes |
+| REQ-011 | MUST | PASS | `src/client/ociClient.ts:L387` | `tests/unit/clientHubOci.test.ts:L385` | Wave 1 — OCI Registry v2 multi-arch manifest/digest/attestation inspect |
+| REQ-012 | MUST | PASS | `src/services/repoService.ts:L114` | `tests/protocol/mcpSdkContract.test.ts:L142` | Wave 2 — Repositories CRUD, private-by-default, `D4` privacy & `D5` delete guards |
+| REQ-013 | MUST | PASS | `src/services/tagService.ts:L49` | `tests/protocol/mcpSdkContract.test.ts:L142` | Wave 2 — Tags & immutable tags lifecycle + per-item batch status |
+| REQ-014 | MUST | PASS | `src/services/tokenOrgService.ts:L118` | `tests/protocol/mcpSdkContract.test.ts:L142` | Wave 2 — Webhooks, PATs/OATs, org groups/members, audit logs, plan gating |
+| REQ-015 | MUST | PASS | `src/security/guardrails.ts:L73` | `tests/unit/guardrailsAndSafeMode.test.ts:L44` | Wave 2 — Read-only default (`sre-ro`) & layered write enablement |
+| REQ-016 | MUST | PASS | `src/security/guardrails.ts:L94` | `tests/unit/guardrailsAndSafeMode.test.ts:L44` | Wave 2 — Layered guardrails `D1`–`D8` (incl. non-overridable `D7`) |
+| REQ-017 | MUST | PASS | `src/security/safeMode.ts:L178` | `tests/unit/guardrailsAndSafeMode.test.ts:L185` | Wave 2 — HMAC-SHA256 Hybrid Safe Mode (`TTL <= 300s`, `timingSafeEqual`, anti-replay) |
+| REQ-018 | MUST | PASS | `src/services/pruneService.ts:L243` | `tests/unit/guardrailsAndSafeMode.test.ts:L315` | Wave 2 — Policy-driven `hub_prune_tags_plan` (`max_delete <= 100`, D1–D3/D8) |
+| REQ-019 | MUST | PASS | `src/mcp/server.ts:L106` | `tests/protocol/mcpSdkContract.test.ts:L62` | Wave 2 — 36 tools (`19/28/35/36`), 4 resources, 4 prompts over `InMemoryTransport` |
+| REQ-020 | MUST | PASS | `src/services/postureService.ts:L187` | `tests/unit/secOpsAndCompliance.test.ts:L47` | Wave 2 + v1.1.0 — `HUB-SEC-001..016` (`postureRules.ts`), Ops-11X digest/N-1 verifier, verified drift, SARIF 2.1.0 `0600` |
+| REQ-021 | MUST | PASS | `src/http/streamableServer.ts:L122` | `tests/unit/httpStreamable.test.ts:L277` | Wave 3 — Hardened Stateless Streamable HTTP, RBAC/JWT, OSHP, `/healthz`, `/metrics` |
+| REQ-022 | MUST | PASS | `src/cli.ts:L433` | `tests/unit/cliCommands.test.ts:L82` | Wave 3 — 13 CLI subcommands (incl. `plan`), `QA-CLI-TTY-01`, `--json`/`--quiet-ok <= 512 B`, exit `6` |
+| REQ-023 | SHOULD | PASS | `src/cli/doctor.ts:L172` | `tests/unit/cliCommands.test.ts:L247` | Wave 3 — SSRF-guarded `doctor --live` update check & `upgrade` |
+| REQ-024 | MUST | PASS | `scripts/qa.sh:L1` | `tests/unit/schemaDrift.test.ts:L87` | Wave 1–3 + v1.1.0 — Rule Zero Docker QA (`perFile >= 95%` incl. `src/index.ts`, `MSI >= 80%`, `0` Trivy/audit, CALM) |
 | REQ-025 | MUST | PASS | `server.json:L1` | `tests/unit/schemaDrift.test.ts:L16` | Wave 3 + v1.1.0 — `package.json` (`mcpName`) + `server.json` + `schemas/dockerhub-endpoints-v2.json` + CALM parity |
 | REQ-026 | MUST | PASS | `scripts/publicar-mcp.sh:L1` | `tests/integration/scriptsAndInfra.test.ts:L1` | Wave 3 + v1.1.0 — Sovereign `publicar-mcp.sh` (0600 safe `.env`, clean `main`) + `smoke-npmjs-install.sh` (symlink + HTTP) |
-| REQ-027 | MUST | PASS | `src/security/pathConfinement.ts:L1` | `tests/unit/httpStreamable.test.ts:L246` | v1.1.0 — HTTP `DOCKERHUB_DATA_DIR` confinement, `dockerhub:mutate` file gate, batch `400`, persistent server account bundles |
-| REQ-028 | MUST | PASS | `src/security/ssrfGuard.ts:L168` | `tests/integration/networkRealWorld.test.ts:L1` | v1.1.0 — `undici.Agent` DNS pinning, `307` auth-strip, chunked streaming cap, multi-arch child config |
+| REQ-027 | MUST | PASS | `src/security/pathConfinement.ts:L1` | `tests/unit/httpStreamable.test.ts:L277` | v1.1.0 — HTTP `DOCKERHUB_DATA_DIR` confinement, `dockerhub:mutate` file gate, batch `400`, persistent server account bundles |
+| REQ-028 | MUST | PASS | `src/security/ssrfGuard.ts:L183` | `tests/integration/networkRealWorld.test.ts:L1` | v1.1.0 — `undici.Agent` DNS pinning, `307` auth-strip, chunked streaming cap, multi-arch child config |
 | REQ-029 | MUST | PASS | `src/security/safePlanJournal.ts:L1` | `tests/integration/cliSubprocessReal.test.ts:L1` | v1.1.0 — Portable HMAC plans, `0600` anti-replay journal, `plan execute`, symlink `realpathSync`, non-TTY `serve` |
-| REQ-030 | MUST | PASS | `src/cli/entry.ts:L1` | `tests/unit/trimodalInvariants.test.ts:L1` | v1.1.0 — Real-world subprocess/network/scripts suites + L13 trimodal invariants + `src/index.ts` coverage |
+| REQ-030 | MUST | PASS | `src/cli/entry.ts:L1` | `tests/unit/trimodalInvariants.test.ts:L1` | v1.1.0 — Real-world subprocess/network/scripts suites + L13 trimodal & L14 PBT/fuzzing + `src/index.ts` coverage |

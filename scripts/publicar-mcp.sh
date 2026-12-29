@@ -221,6 +221,15 @@ publish_mcp_registry() {
     echo "ERROR: MCP_GITHUB_TOKEN (GitHub Classic PAT with read:org) is required for MCP Registry publish." >&2
     exit 4
   fi
+  local -a reg_masks=()
+  local rf
+  for rf in "${REPO_ROOT}"/.env* "${REPO_ROOT}"/accounts.yaml "${REPO_ROOT}"/accounts.yml "${REPO_ROOT}"/accounts.json "${REPO_ROOT}"/rbac.yaml "${REPO_ROOT}"/rbac.yml "${REPO_ROOT}"/rbac.json; do
+    [ -e "${rf}" ] || continue
+    case "$(basename "${rf}")" in
+      *.example | *.sample | *.template) continue ;;
+    esac
+    reg_masks+=(-v "/dev/null:/app/$(basename "${rf}"):ro")
+  done
   docker run --rm --restart=no --init \
     --read-only \
     --tmpfs /tmp:rw,exec,nosuid,nodev,size=256m \
@@ -229,7 +238,9 @@ publish_mcp_registry() {
     -u "${QA_UID}:${QA_GID}" \
     -e HOME=/tmp -e MCP_PUB_URL="${url}" -e MCP_PUB_SHA="${sha}" \
     -e MCP_MODE="${mode}" -e MCP_GITHUB_TOKEN="${MCP_GITHUB_TOKEN:-}" \
-    -v "${REPO_ROOT}:/app:ro" -w /app "${NODE_IMAGE}" \
+    -v "${REPO_ROOT}:/app:ro" \
+    ${reg_masks[@]+"${reg_masks[@]}"} \
+    -w /app "${NODE_IMAGE}" \
     sh -c 'set -eu; set +x; umask 077; curl -fsSL "$MCP_PUB_URL" -o /tmp/m.tgz; printf "%s  /tmp/m.tgz\n" "$MCP_PUB_SHA" | sha256sum -c - >/dev/null; tar -xzf /tmp/m.tgz -C /tmp mcp-publisher; /tmp/mcp-publisher validate /app/server.json; if [ "$MCP_MODE" = publish ]; then /tmp/mcp-publisher login github --token "$MCP_GITHUB_TOKEN" && /tmp/mcp-publisher publish /app/server.json; fi'
 }
 

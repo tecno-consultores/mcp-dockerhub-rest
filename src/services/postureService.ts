@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import { HubEndpoints } from '../client/endpoints.js';
+import type { HubClient } from '../client/hubClient.js';
 import type { OciManifestInspection } from '../client/ociClient.js';
 import { isProtectedRepo } from '../security/guardrails.js';
 import { validateDigest, validateNamespace, validateRepository } from '../security/validators.js';
@@ -13,6 +14,7 @@ import {
   loadAndVerifyBaseline,
   type RepoSnapshotState,
 } from './snapshotHelper.js';
+import { normalizeTokenRecord, type RawHubTokenRecord } from './tokenOrgService.js';
 import type {
   HubAccessTokenRecord,
   HubRepoRecord,
@@ -72,20 +74,40 @@ async function safeFetchOciLatest(
   }
 }
 
-async function safeFetchTokens(
-  ctx: ServiceContext,
-  accountId?: string
+async function tryFetchNormalizedTokens(
+  hub: HubClient,
+  endpoint: string
 ): Promise<readonly HubAccessTokenRecord[] | undefined> {
   try {
-    const { hub } = ctx.getBundle(accountId);
-    const page = await hub.paginate<HubAccessTokenRecord>(HubEndpoints.accessTokens(), {
+    const page = await hub.paginate<RawHubTokenRecord>(endpoint, {
       limit: 100,
       authRequired: true,
     });
-    return page.items;
+    return page.items.map(normalizeTokenRecord);
   } catch {
     return undefined;
   }
+}
+
+function mergeTokenLists(
+  first?: readonly HubAccessTokenRecord[],
+  second?: readonly HubAccessTokenRecord[]
+): readonly HubAccessTokenRecord[] | undefined {
+  if (!first) return second;
+  if (!second) return first;
+  return [...first, ...second];
+}
+
+async function safeFetchTokens(
+  ctx: ServiceContext,
+  ns: string,
+  accountId?: string
+): Promise<readonly HubAccessTokenRecord[] | undefined> {
+  const { hub, account } = ctx.getBundle(accountId);
+  const patTokens = await tryFetchNormalizedTokens(hub, HubEndpoints.accessTokens());
+  if (account.accountType !== 'organization') return patTokens;
+  const orgTokens = await tryFetchNormalizedTokens(hub, HubEndpoints.orgAccessTokens(ns));
+  return mergeTokenLists(patTokens, orgTokens);
 }
 
 export const SNAPSHOT_REPO_LIMIT = 100;
@@ -179,7 +201,7 @@ export async function auditSecurityPosture(ctx: ServiceContext, input: AuditPost
     findings.push(...evaluateRepoFindings(evidence, ctx.nowMs()));
     repoStates.push(buildRepoSnapshotState(evidence.repo, evidence.tags));
   }
-  const tokens = await safeFetchTokens(ctx, input.account);
+  const tokens = await safeFetchTokens(ctx, ns, input.account);
   const driftDetected = evaluateBaselineDrift(ctx, input, repoStates);
   findings.push(
     ...evaluateAccountRules({
@@ -231,41 +253,46 @@ function parseDateMs(iso?: string): number {
   return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
 }
 
+interface ValidatedDigestTarget {
+  readonly ns: string;
+  readonly repo: string;
+  readonly digest: string;
+}
+
 async function resolveRollbackDigest(
   ctx: ServiceContext,
   input: VerifyOps11xDigestInput,
-  ns: string,
-  repo: string
+  target: ValidatedDigestTarget
 ): Promise<string | undefined> {
   if (input.rollbackDigest) return validateDigest(input.rollbackDigest);
   const { hub } = ctx.getBundle(input.account);
-  const tags = (await hub.paginate<HubTagRecord>(HubEndpoints.listTags(ns, repo), { limit: 100 }))
-    .items;
+  const tags = (
+    await hub.paginate<HubTagRecord>(HubEndpoints.listTags(target.ns, target.repo), { limit: 100 })
+  ).items;
   const sorted = [...tags].sort(
     (a, b) => parseDateMs(b.last_updated) - parseDateMs(a.last_updated)
   );
-  return sorted.find((t) => Boolean(t.digest) && t.digest !== input.targetDigest)?.digest;
+  return sorted.find((t) => Boolean(t.digest) && t.digest !== target.digest)?.digest;
 }
 
 async function checkRollbackAvailable(
   ctx: ServiceContext,
   input: VerifyOps11xDigestInput,
-  ns: string,
-  repo: string
+  target: ValidatedDigestTarget
 ): Promise<{ readonly rollbackReady: boolean; readonly rollbackDigest?: string }> {
-  const rollbackDigest = await resolveRollbackDigest(ctx, input, ns, repo);
-  if (!rollbackDigest || rollbackDigest === input.targetDigest) {
+  const rollbackDigest = await resolveRollbackDigest(ctx, input, target);
+  if (!rollbackDigest || rollbackDigest === target.digest) {
     return { rollbackReady: false, ...definedFields({ rollbackDigest }) };
   }
   const { oci } = ctx.getBundle(input.account);
-  const head = await oci.headManifest(ns, repo, rollbackDigest);
+  const head = await oci.headManifest(target.ns, target.repo, rollbackDigest);
   return { rollbackReady: head.exists, rollbackDigest };
 }
 
 async function checkRequiredPlatforms(
   ctx: ServiceContext,
   input: VerifyOps11xDigestInput,
-  target: { readonly ns: string; readonly repo: string; readonly digest: string }
+  target: ValidatedDigestTarget
 ): Promise<readonly string[]> {
   const required = input.requiredPlatforms ?? [];
   if (required.length === 0) return [];
@@ -280,6 +307,7 @@ export async function verifyOps11xDigest(ctx: ServiceContext, input: VerifyOps11
   const ns = validateNamespace(input.namespace);
   const repo = validateRepository(input.repository);
   const targetDigest = validateDigest(input.targetDigest);
+  const target: ValidatedDigestTarget = { ns, repo, digest: targetDigest };
   const { oci } = ctx.getBundle(input.account);
 
   const head = await oci.headManifest(ns, repo, targetDigest);
@@ -294,12 +322,8 @@ export async function verifyOps11xDigest(ctx: ServiceContext, input: VerifyOps11
       reason: 'OPS-IMG-SYNTHETIC-DIGEST: target digest does not exist in OCI registry.',
     };
   }
-  const missingPlatforms = await checkRequiredPlatforms(ctx, input, {
-    ns,
-    repo,
-    digest: targetDigest,
-  });
-  const rollback = await checkRollbackAvailable(ctx, input, ns, repo);
+  const missingPlatforms = await checkRequiredPlatforms(ctx, input, target);
+  const rollback = await checkRollbackAvailable(ctx, input, target);
   return {
     repository: `${ns}/${repo}`,
     target_digest: targetDigest,

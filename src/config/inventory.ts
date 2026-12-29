@@ -45,11 +45,11 @@ interface RawInventoryFile {
 }
 
 interface RawAccountEntry {
-  readonly username?: string;
+  readonly username?: unknown;
   readonly token_env?: string;
   readonly account_type?: string;
-  readonly default_namespace?: string;
-  readonly allow_writes?: boolean;
+  readonly default_namespace?: unknown;
+  readonly allow_writes?: unknown;
   readonly protected_repos?: unknown;
   readonly token_uuid_env?: string;
 }
@@ -76,13 +76,52 @@ function resolveAccountToken(
   return { token: readRequiredEnv(env, envName, id), tokenEnvName: envName };
 }
 
-function resolveNamespaceForEntry(
+function resolveAccountUsername(
+  id: string,
   entry: RawAccountEntry,
   accountType: AccountType
 ): string | undefined {
   if (accountType === 'anonymous') return undefined;
-  const candidate = (entry.default_namespace ?? entry.username ?? '').trim();
-  return candidate ? validateNamespace(candidate.toLowerCase()) : undefined;
+  const raw = entry.username;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw configError(
+      `Account "${id}" requires a non-empty username for account_type "${accountType}".`
+    );
+  }
+  return raw.trim();
+}
+
+function resolveAllowWritesFlag(
+  raw: unknown,
+  accountId: string,
+  accountType: AccountType
+): boolean {
+  if (raw === undefined) return false;
+  if (typeof raw !== 'boolean') {
+    throw configError(`Account "${accountId}" allow_writes must be a boolean.`);
+  }
+  if (raw && accountType === 'anonymous') {
+    throw configError(`Anonymous account "${accountId}" cannot enable allow_writes.`);
+  }
+  return raw;
+}
+
+function readOptionalNamespaceField(rawNs: unknown): string | undefined {
+  if (rawNs === undefined) return undefined;
+  if (typeof rawNs !== 'string') {
+    throw configError('Account default_namespace must be a string.');
+  }
+  return rawNs;
+}
+
+function resolveNamespaceForEntry(
+  entry: RawAccountEntry,
+  accountType: AccountType,
+  username?: string
+): string | undefined {
+  if (accountType === 'anonymous') return undefined;
+  const rawNs = readOptionalNamespaceField(entry.default_namespace)?.trim();
+  return validateNamespace((rawNs || username!).toLowerCase());
 }
 
 function resolveOptionalUuid(entry: RawAccountEntry, env: NodeJS.ProcessEnv): string | undefined {
@@ -110,16 +149,17 @@ function assertAccountEntryObject(raw: unknown, id: string): RawAccountEntry {
 function buildAccountFromRaw(id: string, rawEntry: unknown, env: NodeJS.ProcessEnv): AccountConfig {
   const entry = assertAccountEntryObject(rawEntry, id);
   const accountType = parseAccountType(entry.account_type);
+  const username = resolveAccountUsername(id, entry, accountType);
   const tokenInfo = resolveAccountToken(id, entry, accountType, env);
   return {
     id,
     accountType,
-    allowWrites: entry.allow_writes === true,
+    allowWrites: resolveAllowWritesFlag(entry.allow_writes, id, accountType),
     protectedRepos: parseProtectedReposField(entry.protected_repos, id),
     ...tokenInfo,
     ...definedFields({
-      username: entry.username?.trim() || undefined,
-      defaultNamespace: resolveNamespaceForEntry(entry, accountType),
+      username,
+      defaultNamespace: resolveNamespaceForEntry(entry, accountType, username),
       tokenUuid: resolveOptionalUuid(entry, env),
     }),
   };

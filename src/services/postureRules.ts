@@ -196,9 +196,17 @@ function evalSec006Ephemeral(ev: RepoEvidence, target: string): PostureFinding {
       };
 }
 
+const UNSAFE_WEBHOOK_QUERY_RE =
+  /[?&](?:token|secret|key|password|access_token|refresh_token|api_key|webhook_secret|auth)=/i;
+const WEBHOOK_USERINFO_RE = /^https:\/\/[^/\s@]+@/i;
+
 function hasUnsafeWebhookUrl(hookUrl: string): boolean {
-  const lower = hookUrl.toLowerCase();
-  return !lower.startsWith('https://') || /[?&](?:token|secret|key|password)=/i.test(lower);
+  const trimmed = hookUrl.trim();
+  return (
+    !/^https:\/\//i.test(trimmed) ||
+    WEBHOOK_USERINFO_RE.test(trimmed) ||
+    UNSAFE_WEBHOOK_QUERY_RE.test(trimmed)
+  );
 }
 
 function evalSec007Webhooks(ev: RepoEvidence, target: string): PostureFinding {
@@ -372,10 +380,15 @@ function isTokenOverprivileged(token: HubAccessTokenRecord): boolean {
   return token.is_active && (!token.expires_at || highScope);
 }
 
+function parseTokenTimestampMs(iso?: string | null): number {
+  if (!iso) return Number.NaN;
+  return Date.parse(iso);
+}
+
 function isTokenInactive(token: HubAccessTokenRecord, nowMs: number): boolean {
-  if (!token.is_active || !token.last_used) return false;
-  const used = Date.parse(token.last_used);
-  return !Number.isNaN(used) && nowMs - used > STALE_PULL_DAYS * DAY_MS;
+  if (!token.is_active) return false;
+  const refMs = parseTokenTimestampMs(token.last_used ?? token.created_at);
+  return !Number.isNaN(refMs) && nowMs - refMs > STALE_PULL_DAYS * DAY_MS;
 }
 
 function evalSec011Tokens(

@@ -88,8 +88,8 @@ src/
 │   ├── outputEnvelope.ts         # Envoltorio dual redactado con tope exacto UTF-8 <= maxBytes
 │   ├── server.ts                 # Ensamblaje McpServer y buildAccountBundles compartido en HTTP
 │   ├── toolRegistry.ts           # Registro filtrado por perfil + Zod schemas + anotaciones MCP
-│   ├── toolsRead.ts              # Definición de las 24 herramientas de lectura / análisis
-│   ├── toolsWrite.ts             # Definición de las 12 herramientas de mutación / Safe Mode
+│   ├── toolsRead.ts              # Definición de las 22 herramientas de lectura / análisis
+│   ├── toolsWrite.ts             # Definición de las 14 herramientas de mutación / Safe Mode
 │   ├── resources.ts              # 4 recursos dockerhub://* (endpoints-catalog cargado desde schemas/)
 │   └── prompts.ts                # 4 prompts sop_* sanitizados contra SEC-17
 ├── http/
@@ -97,6 +97,8 @@ src/
 │   ├── middleware.ts             # Host/CIDR IPv4+IPv6 allowlist, 6 OWASP OSHP, evicción DualRateLimiter
 │   ├── metrics.ts                # Métricas Prometheus RED normalizadas y escapadas + cuotas por cuenta
 │   └── streamableServer.ts       # Stateless Streamable HTTP (sharedBundles, batch 400, error guard 500)
+├── utils/
+│   └── compact.ts                # Helpers exactOptionalPropertyTypes (definedFields) y orden UTF-16 (compareCodeUnits)
 └── cli/
     ├── entry.ts                  # Detección symlink-safe (realpathSync) y keep-alive HTTP/non-TTY stdio
     ├── format.ts                 # Dual-UX tabla/clave-valor humana vs --json / --quiet-ok <= 512 B
@@ -173,9 +175,11 @@ Toda respuesta MCP se construye con un sobre compacto y determinista (`<= 16 KiB
     "total_count": 12
   },
   "rate_limit": {
-    "remaining": 178,
-    "limit": 180,
-    "reset_at": "2026-12-24T01:40:00Z"
+    "hub": {
+      "remaining": 178,
+      "limit": 180,
+      "resetAt": "2026-12-24T01:40:00Z"
+    }
   },
   "meta": {
     "duration_ms": 184,

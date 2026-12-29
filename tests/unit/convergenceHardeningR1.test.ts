@@ -98,11 +98,20 @@ describe('Convergence Round 1 Security & Runtime Hardening Proofs (REQ-003..REQ-
       hubDeps: { baseUrl, allowLocalOrigin: baseUrl },
     });
 
+    // Tampered in-memory portable payload fails SAFE_PLAN_INVALID before guardrails or consumption
     await expect(
       executePortableSafePlan(restrictedCtx, {
         plan: { ...delRepoPlan, action: 'delete_tag' },
       })
+    ).rejects.toMatchObject({ code: 'SAFE_PLAN_INVALID' });
+
+    // Unmodified delete_repository plan still fails GUARDRAIL_BLOCKED under release-ops/D5-off without consuming plan
+    await expect(
+      executePortableSafePlan(restrictedCtx, {
+        plan: delRepoPlan,
+      })
     ).rejects.toMatchObject({ code: 'GUARDRAIL_BLOCKED' });
+    expect(fullCtx.planner.inspectPlan(delRepoPlan.plan_id).consumed).toBe(false);
 
     // Malformed payload with targets:null fails cleanly with SAFE_PLAN_INVALID (no uncaught TypeError)
     await expect(
@@ -257,9 +266,11 @@ describe('Convergence Round 1 Security & Runtime Hardening Proofs (REQ-003..REQ-
       hint: `Retry with dckr_pat_SECRET_HINT_999 ${'x'.repeat(2000)}`,
     });
     const errRes = buildErrorToolResult(secretErr, 'dckr_pat_SECRET_ACCT_123', 12, 400);
-    expect(errRes.content[0]?.text).not.toContain('SECRET_ACCT_123');
-    expect(errRes.content[0]?.text).not.toContain('SECRET_HINT_999');
-    expect(errRes.content[0]?.text).not.toContain('SECRET_MSG_1');
+    const errText = errRes.content[0]?.text ?? '';
+    expect(Buffer.byteLength(errText, 'utf8')).toBeLessThanOrEqual(400);
+    expect(errText).not.toContain('SECRET_ACCT_123');
+    expect(errText).not.toContain('SECRET_HINT_999');
+    expect(errText).not.toContain('SECRET_MSG_1');
     expect(errRes.structuredContent.meta.truncated).toBe(true);
 
     // Oversized Content-Length cancels real ReadableStream response body cleanly

@@ -28,7 +28,7 @@ const FORBIDDEN_CLEARTEXT_KEYS = new Set<string>([
 const CLEARTEXT_VALUE_PATTERNS: readonly RegExp[] = [
   /\bdckr_pat_[A-Za-z0-9_-]+/,
   /\bdckr_oat_[A-Za-z0-9_-]+/,
-  /\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/,
+  /\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])/,
 ];
 
 export interface SafeFileOptions {

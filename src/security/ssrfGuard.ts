@@ -170,16 +170,20 @@ function dispatchLookupResult(
   cb(null, first.address, first.family);
 }
 
+export function createSsrfSafeLookup(resolver: DnsResolver = defaultDnsResolver) {
+  return (hostname: string, options: LookupOptions, cb: NodeLookupCallback) => {
+    void resolvePublicAddresses(hostname, resolver)
+      .then((addrs) => dispatchLookupResult(addrs, options, cb))
+      .catch((err: unknown) => {
+        cb(err as NodeJS.ErrnoException, '', 4);
+      });
+  };
+}
+
 export function createSsrfSafeAgent(resolver: DnsResolver = defaultDnsResolver): Agent {
   return new Agent({
     connect: {
-      lookup: (hostname: string, options: LookupOptions, cb: NodeLookupCallback) => {
-        void resolvePublicAddresses(hostname, resolver)
-          .then((addrs) => dispatchLookupResult(addrs, options, cb))
-          .catch((err: unknown) => {
-            cb(err as NodeJS.ErrnoException, '', 4);
-          });
-      },
+      lookup: createSsrfSafeLookup(resolver),
     },
   });
 }
@@ -283,8 +287,8 @@ async function consumeOrRedirectHop(
   remainingHops: number
 ): Promise<HopExecutionResult> {
   if (REDIRECT_STATUSES.has(response.status)) {
-    const nextUrl = resolveNextRedirect(response, parsed, remainingHops);
     await cancelBodySafely(response);
+    const nextUrl = resolveNextRedirect(response, parsed, remainingHops);
     return { redirected: true, nextUrl };
   }
   const bodyText = await readBoundedBody(response, resolveMaxBytes(guard));
@@ -300,11 +304,13 @@ async function consumeOrRedirectHop(
 }
 
 function buildPinnedReqInit(init: RequestInit, timeoutMs: number, agent: Agent): UndiciRequestInit {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
   return {
     method: init.method ?? 'GET',
     headers: buildUndiciHeaders(init.headers),
     redirect: 'manual',
-    signal: AbortSignal.timeout(timeoutMs),
+    signal,
     dispatcher: agent,
     ...(typeof init.body === 'string' ? { body: init.body } : {}),
   };

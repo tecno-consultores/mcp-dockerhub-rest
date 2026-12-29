@@ -174,7 +174,10 @@ describe('L14 Enterprise Property-Based, Metamorphic & Bounded Fuzzing Suite (RE
         5,
         512
       );
-      expect(() => JSON.parse(errRes.content[0]?.text ?? '')).not.toThrow();
+      const errText = errRes.content[0]?.text ?? '';
+      expect(Buffer.byteLength(errText, 'utf8')).toBeLessThanOrEqual(512);
+      expect(Buffer.from(errText, 'utf8').toString('utf8')).toBe(errText);
+      expect(() => JSON.parse(errText)).not.toThrow();
     }
   });
 

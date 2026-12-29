@@ -46,7 +46,7 @@ interface RawOatResource {
   readonly scopes?: readonly string[];
 }
 
-interface RawHubTokenRecord {
+export interface RawHubTokenRecord {
   readonly uuid?: string;
   readonly id?: string;
   readonly token_label?: string;
@@ -85,7 +85,7 @@ function resolveTokenIdentity(raw: RawHubTokenRecord): {
   };
 }
 
-function normalizeTokenRecord(raw: RawHubTokenRecord): HubAccessTokenRecord {
+export function normalizeTokenRecord(raw: RawHubTokenRecord): HubAccessTokenRecord {
   const identity = resolveTokenIdentity(raw);
   const scopes = raw.scopes ?? extractOatScopes(raw.resources);
   return {

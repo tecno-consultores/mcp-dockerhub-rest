@@ -25,6 +25,25 @@ function collectJsFiles(dir: string): string[] {
   return out;
 }
 
+function extractBarePackageName(specifier: string): string | undefined {
+  if (specifier.startsWith('.') || specifier.startsWith('node:')) return undefined;
+  if (specifier.startsWith('@')) {
+    const parts = specifier.split('/');
+    return `${parts[0] ?? ''}/${parts[1] ?? ''}`;
+  }
+  return specifier.split('/')[0];
+}
+
+function collectRuntimeSpecifiers(content: string): string[] {
+  const found: string[] = [];
+  const importRe = /(?:from|import)\s+['"]([^'"]+)['"]/g;
+  for (const match of content.matchAll(importRe)) {
+    const pkgName = extractBarePackageName(match[1] ?? '');
+    if (pkgName) found.push(pkgName);
+  }
+  return found;
+}
+
 describe('REQ-030 QA-11X L13 Trimodal Invariants (Virgin / Nominal / Degraded) & Runtime Dependency Boundary', () => {
   const fake = new FakeDockerHubServer();
   let baseUrl = '';
@@ -106,22 +125,25 @@ describe('REQ-030 QA-11X L13 Trimodal Invariants (Virgin / Nominal / Degraded) &
     expect(typeof publicBarrel.runCliAsync).toBe('function');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
     };
-    const devDeps = Object.keys(pkg.devDependencies ?? {});
+    const allowedRuntimeDeps = new Set(Object.keys(pkg.dependencies ?? {}));
+    const devDeps = new Set(Object.keys(pkg.devDependencies ?? {}));
     const distDir = path.join(REPO_ROOT, 'dist');
     const jsFiles = collectJsFiles(distDir);
     expect(jsFiles.length).toBeGreaterThan(20);
 
     for (const file of jsFiles) {
       const content = fs.readFileSync(file, 'utf8');
-      for (const devDep of devDeps) {
-        const importsDevDep =
-          content.includes(`'${devDep}'`) ||
-          content.includes(`"${devDep}"`) ||
-          content.includes(`'${devDep}/`) ||
-          content.includes(`"${devDep}/`);
-        expect(importsDevDep, `${file} must not import devDependency ${devDep}`).toBe(false);
+      for (const barePkg of collectRuntimeSpecifiers(content)) {
+        expect(devDeps.has(barePkg), `${file} must not import devDependency ${barePkg}`).toBe(
+          false
+        );
+        expect(
+          allowedRuntimeDeps.has(barePkg),
+          `${file} imports undeclared runtime dependency ${barePkg}`
+        ).toBe(true);
       }
     }
   });

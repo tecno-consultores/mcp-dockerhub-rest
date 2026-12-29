@@ -323,26 +323,22 @@ export async function runAuditCommand(
   const opsRef = getStringFlag(flags, 'ops11x-ref');
   if (opsRef) return runOps11xVerifyAudit(opsRef, flags, ctx);
   const namespace = requirePositional(positionals, 0, 'namespace');
-  const account = getStringFlag(flags, 'account');
-  const repository = getStringFlag(flags, 'repo');
+  const common = definedFields({
+    account: getStringFlag(flags, 'account'),
+    repository: getStringFlag(flags, 'repo'),
+    baselineFile: getStringFlag(flags, 'baseline'),
+    ed25519PublicKeyFile: getStringFlag(flags, 'public-key'),
+  });
   const sarifOut = getStringFlag(flags, 'sarif');
   if (sarifOut) {
     const exported = await exportComplianceSarif(ctx, {
       namespace,
       outputPath: sarifOut,
-      ...definedFields({ account, repository }),
+      ...common,
     });
     return { data: exported, exitCode: exitCodeFromFailCount(exported.summary.fail) };
   }
-  const audit = await auditSecurityPosture(ctx, {
-    namespace,
-    ...definedFields({
-      account,
-      repository,
-      baselineFile: getStringFlag(flags, 'baseline'),
-      ed25519PublicKeyFile: getStringFlag(flags, 'public-key'),
-    }),
-  });
+  const audit = await auditSecurityPosture(ctx, { namespace, ...common });
   return { data: audit, exitCode: exitCodeFromFailCount(audit.summary.fail) };
 }
 
@@ -360,6 +356,8 @@ export async function runExportComplianceCommand(
     ...definedFields({
       account: getStringFlag(flags, 'account'),
       repository: getStringFlag(flags, 'repo'),
+      baselineFile: getStringFlag(flags, 'baseline'),
+      ed25519PublicKeyFile: getStringFlag(flags, 'public-key'),
     }),
   });
 }
