@@ -216,7 +216,7 @@ describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowl
     expect(smokeScript).toContain('--read-only');
     expect(smokeScript).toContain('--init');
     expect(smokeScript).toContain('expected 401');
-    expect(smokeScript).toContain('mcp_http_requests_total');
+    expect(smokeScript).toContain('mcp_dockerhub_http_requests_total');
 
     expect(pubScript).toContain('reg_masks');
 

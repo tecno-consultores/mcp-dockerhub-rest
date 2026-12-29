@@ -12,12 +12,12 @@
 
 | Hito | Alcance | Prioridad | Estado | Progreso |
 | :--- | :--- | :---: | :---: | :---: |
-| **Hito 4** | Ecosistema Post-GA — Laboratorio `mcp-dockerhub-lab`, Publicación Live y `docs-11x` | P1 | 🚧 En Progreso | 33% |
+| **Hito 4** | Ecosistema Post-GA — Laboratorio `mcp-dockerhub-lab`, Publicación Live y `docs-11x` | P1 | 🚧 En Progreso | 67% |
 | **Hito 5** | Investigación v2 Multi-Registry y Gobernanza Extendida | P2 | ⏳ Planificado | 0% |
 
 ## 🚧 Hito 4: Ecosistema Post-GA — Laboratorio `mcp-dockerhub-lab`, Publicación Live y `docs-11x` *(En Progreso)*
 - [x] Crear el repositorio hermano dedicado offline `mcp-dockerhub-lab` (`QA-LAB-11X-STD`, `6+` escenarios trimodales/adversariales, `--network none`, `--json <= 2 KB`).
-- [ ] Ejecutar publicación soberana autorizada por el operador en `npmjs.org` y Official MCP Registry mediante `./scripts/publicar-mcp.sh --registry` seguida de `./scripts/smoke-npmjs-install.sh 1.2.0`.
+- [x] Ejecutar publicación soberana autorizada por el operador en `npmjs.org` y Official MCP Registry mediante `./scripts/publicar-mcp.sh --registry` seguida de `./scripts/smoke-npmjs-install.sh 1.2.0`.
 - [ ] Entregar propuesta verificada EN/ES en `docs-11x/propuestas/` una vez que `v1.2.0` esté publicado en `npmjs.org` y el Official MCP Registry.
 
 ## Hito 5: Investigación v2 Multi-Registry y Gobernanza Extendida *(Planificado)*

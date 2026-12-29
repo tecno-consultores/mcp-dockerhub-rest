@@ -243,8 +243,8 @@ async function checkHttpMode() {
     const metrics = await fetch(`${baseUrl}/metrics`, { headers: { authorization: `Bearer ${token}` } });
     if (metrics.status !== 200) throw new Error(`HTTP /metrics returned ${metrics.status}`);
     const metricsText = await metrics.text();
-    if (!metricsText.includes("mcp_http_requests_total")) {
-      throw new Error("HTTP /metrics missing mcp_http_requests_total counter");
+    if (!metricsText.includes("mcp_dockerhub_http_requests_total")) {
+      throw new Error("HTTP /metrics missing mcp_dockerhub_http_requests_total counter");
     }
     const exitCode = await new Promise((resolve) => {
       child.once("exit", (code) => resolve(code));

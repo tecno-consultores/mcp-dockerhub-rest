@@ -12,12 +12,12 @@
 
 | Milestone | Scope | Priority | Status | Progress |
 | :--- | :--- | :---: | :---: | :---: |
-| **Milestone 4** | Post-GA Ecosystem — Offline `mcp-dockerhub-lab`, Live Publishing & `docs-11x` Handoff | P1 | 🚧 In Progress | 33% |
+| **Milestone 4** | Post-GA Ecosystem — Offline `mcp-dockerhub-lab`, Live Publishing & `docs-11x` Handoff | P1 | 🚧 In Progress | 67% |
 | **Milestone 5** | v2 Multi-Registry Research & Extended Governance | P2 | ⏳ Planned | 0% |
 
 ## 🚧 Milestone 4: Post-GA Ecosystem — Offline `mcp-dockerhub-lab`, Live Publishing & `docs-11x` Handoff *(In Progress)*
 - [x] Stand up dedicated offline sibling repository `mcp-dockerhub-lab` (`QA-LAB-11X-STD`, `6+` trimodal/adversarial scenarios, `--network none`, `--json <= 2 KB`).
-- [ ] Execute operator-authorized sovereign publishing to `npmjs.org` and Official MCP Registry via `./scripts/publicar-mcp.sh --registry` followed by `./scripts/smoke-npmjs-install.sh 1.2.0`.
+- [x] Execute operator-authorized sovereign publishing to `npmjs.org` and Official MCP Registry via `./scripts/publicar-mcp.sh --registry` followed by `./scripts/smoke-npmjs-install.sh 1.2.0`.
 - [ ] Drop verified EN/ES documentation handoff proposal into `docs-11x/propuestas/` once `v1.2.0` is live on `npmjs.org` and the Official MCP Registry.
 
 ## Milestone 5: v2 Multi-Registry Research & Extended Governance *(Planned)*
