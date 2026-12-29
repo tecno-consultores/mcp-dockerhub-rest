@@ -1,15 +1,15 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (C) 2026 Tecno Consultores -->
 
-# Estrategia de Pruebas y Evidencia Verificada v1.1.0 — `@sinfallas/mcp-dockerhub-rest`
+# Estrategia de Pruebas y Evidencia Verificada v1.2.0 — `@sinfallas/mcp-dockerhub-rest`
 
 > 🌐 **Idioma:** [🇺🇸 Read in English](TESTING.md) · **Español**
 
 Todos los linters, chequeos de tipos, pruebas unitarias/de protocolo/de integración, suites de mutación, escaneos de seguridad y pruebas de empaquetado en sala limpia se ejecutan exclusivamente dentro de contenedores Docker efímeros no-root serializados (Regla Cero QA-11X, `QA_MAX_CONCURRENT_CONTAINERS=1`, `--rm --restart=no --cap-drop=ALL`, `--network none` para suites offline).
 
-## Compuertas Enterprise v1.1.0 Verificadas
+## Compuertas Enterprise v1.2.0 Verificadas
 
-| Compuerta | Comando (`scripts/qa.sh` / `Makefile`) | Umbral | Resultado Verificado v1.1.0 |
+| Compuerta | Comando (`scripts/qa.sh` / `Makefile`) | Umbral | Resultado Verificado v1.2.0 |
 | :--- | :--- | :--- | :--- |
 | **TypeScript + ESLint + Secretos** | `./scripts/qa.sh lint` (`make qa-lint`) | `0` errores TS, `0` advertencias ESLint (`CC <= 5`, Cognitiva `<= 5`, `max-params <= 4`, `max-depth <= 3`), `0` secretos Trivy | **PASS** (`0` errores, `0` advertencias, `0` secretos) |
 | **Formato Prettier** | `./scripts/qa.sh format` (`make qa-format`) | 100% formateado (incl. `architecture/*.json`, `schemas/*.json`) | **PASS** |

@@ -79,7 +79,7 @@ Debe cumplir `$schema: "https://static.modelcontextprotocol.io/schemas/2025-12-1
   "name": "io.github.tecno-consultores/mcp-dockerhub-rest",
   "title": "Docker Hub MCP (Zero-Trust Registry & Safe Mode)",
   "description": "Zero-trust MCP server for Docker Hub API v2 & OCI Registry v2 with Safe Mode pruning & SARIF.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "websiteUrl": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
   "repository": {
     "url": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
@@ -89,7 +89,7 @@ Debe cumplir `$schema: "https://static.modelcontextprotocol.io/schemas/2025-12-1
     {
       "registryType": "npm",
       "identifier": "@sinfallas/mcp-dockerhub-rest",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "transport": { "type": "stdio" },
       "packageArguments": [
         { "type": "positional", "value": "serve" },

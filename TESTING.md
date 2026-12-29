@@ -1,15 +1,15 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (C) 2026 Tecno Consultores -->
 
-# Testing Strategy & Verified v1.1.0 Evidence — `@sinfallas/mcp-dockerhub-rest`
+# Testing Strategy & Verified v1.2.0 Evidence — `@sinfallas/mcp-dockerhub-rest`
 
 > 🌐 **Language:** **English (Canonical)** · [🇪🇸 Leer en Español](TESTING.es.md)
 
 All linters, typechecks, unit/protocol/integration tests, mutation suites, security scans, and clean-room tarball verifications execute strictly inside serialized non-root ephemeral Docker containers (QA-11X Rule Zero, `QA_MAX_CONCURRENT_CONTAINERS=1`, `--rm --restart=no --cap-drop=ALL`, `--network none` for offline suites).
 
-## Verified v1.1.0 Enterprise Quality Gates
+## Verified v1.2.0 Enterprise Quality Gates
 
-| Gate | Command (`scripts/qa.sh` / `Makefile`) | Threshold | Verified v1.1.0 Result |
+| Gate | Command (`scripts/qa.sh` / `Makefile`) | Threshold | Verified v1.2.0 Result |
 | :--- | :--- | :--- | :--- |
 | **TypeScript + ESLint + Secret Scan** | `./scripts/qa.sh lint` (`make qa-lint`) | `0` TS errors, `0` ESLint warnings (`CC <= 5`, Cognitive `<= 5`, `max-params <= 4`, `max-depth <= 3`), `0` Trivy secrets | **PASS** (`0` errors, `0` warnings, `0` secrets) |
 | **Prettier Format** | `./scripts/qa.sh format` (`make qa-format`) | 100% formatted (incl. `architecture/*.json`, `schemas/*.json`) | **PASS** |

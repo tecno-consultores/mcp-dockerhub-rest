@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "package": "@sinfallas/mcp-dockerhub-rest",
-  "updated": "2026-12-27",
+  "updated": "2026-12-29",
   "surfaces": {
     "hubApiBase": "https://hub.docker.com",
     "ociAuthBase": "https://auth.docker.io",

@@ -73,7 +73,7 @@ describe('Wave 3 Complete 12-Subcommand Agent-First CLI & Upgrade Check (REQ-022
         hubDeps: { baseUrl, allowLocalOrigin: baseUrl },
         ociDeps: { authBaseUrl: baseUrl, registryBaseUrl: baseUrl, allowLocalOrigin: baseUrl },
         dnsResolver: async () => [{ address: '93.184.216.34' }],
-        fetchFn: async () => new Response(JSON.stringify({ version: '1.2.0' }), { status: 200 }),
+        fetchFn: async () => new Response(JSON.stringify({ version: '99.0.0' }), { status: 200 }),
         npxCacheDir: path.join(tmpDir, 'fake-npx-cache'),
       },
     };

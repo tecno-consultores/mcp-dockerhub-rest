@@ -7,6 +7,11 @@ All notable changes to `@sinfallas/mcp-dockerhub-rest` are documented in this fi
 
 ## [Unreleased]
 
+### Planned
+- Update `docs-11x` portal documentation for `v1.2.0` and evaluate v2 multi-registry opt-in adapters.
+
+## [1.2.0] - 2026-12-29
+
 ### Security
 - **Portable Safe Mode Guardrail Ordering (`executePortableSafePlan`):** Verified HMAC signature, expiry, and anti-replay state non-destructively BEFORE running `enforceActionGuardrails` against the verified plan (closing action-spoofing bypasses on in-memory plans and enforcing `D1` against every `target.id` on `delete_repository`).
 - **Streamable HTTP `dockerhub:read` Scope Enforcement:** Rejected `POST /mcp` requests from metrics-only or empty-scope principals with `403 Forbidden`.
@@ -26,10 +31,7 @@ All notable changes to `@sinfallas/mcp-dockerhub-rest` are documented in this fi
 - **Round 3 Polish (`MEDIUM` + `LOW` Convergence):** Normalized backslashes in `assertNotRetiredEndpoint` (`endpoints.ts`), eliminated `(-Infinity)-(-Infinity)=NaN` undated-tag sorting & remaining `localeCompare` calls (`guardrails.ts`, `pruneService.ts`, `tagService.ts`), type-checked all remaining YAML inventory scalars/objects (`inventory.ts`), aligned `executeDirectHop` `AbortSignal.any` signal composition (`ssrfGuard.ts`), wired CLI test `env` on `CliRuntimeDeps` with negative wrong-Ed25519-key SARIF proofs (`convergenceHardeningR2.test.ts`), and synchronized shifted Conformance Matrix anchors.
 
 ### Added
-- Deterministic L14 Property-Based, Metamorphic, Stateful MBT & Bounded Fuzzing suite (`tests/unit/propertyAndFuzz.test.ts`), Round 1 security proofs (`tests/unit/convergenceHardeningR1.test.ts`), MCP `outputSchema`/annotations/webhook redaction contract assertions, and expanded Stryker mutation coverage (`27` critical modules).
-
-### Planned
-- Live sovereign publication of `v1.1.0` to `npmjs.org` / Official MCP Registry and `docs-11x` portal handoff.
+- Deterministic L14 Property-Based, Metamorphic, Stateful MBT & Bounded Fuzzing suite (`tests/unit/propertyAndFuzz.test.ts`), Round 1–3 convergence hardening suites (`tests/unit/convergenceHardeningR1.test.ts`, `tests/unit/convergenceHardeningR2.test.ts`), MCP `outputSchema`/annotations/webhook redaction contract assertions, and expanded Stryker mutation coverage (`27` critical modules).
 
 ## [1.1.0] - 2026-12-27
 

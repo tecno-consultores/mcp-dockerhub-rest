@@ -7,6 +7,11 @@ Todos los cambios notables de `@sinfallas/mcp-dockerhub-rest` se documentan en e
 
 ## [Unreleased]
 
+### Planificado
+- Actualizar la documentación del portal `docs-11x` para `v1.2.0` y evaluar adaptadores opcionales multi-registry v2.
+
+## [1.2.0] - 2026-12-29
+
 ### Seguridad
 - **Orden de Guardrails en Safe Mode Portable (`executePortableSafePlan`):** Verificación no destructiva de firma HMAC, TTL y anti-replay ANTES de ejecutar `enforceActionGuardrails` sobre el plan verificado (cerrando bypass por suplantación de `action` en planes en memoria y aplicando `D1` sobre cada `target.id` en `delete_repository`).
 - **Aplicación de Scope `dockerhub:read` en Streamable HTTP:** Rechazo con `403 Forbidden` en `POST /mcp` para principales con solo `dockerhub:metrics` o sin scopes.
@@ -26,10 +31,7 @@ Todos los cambios notables de `@sinfallas/mcp-dockerhub-rest` se documentan en e
 - **Pulido de Convergencia Ronda 3 (`MEDIUM` + `LOW`):** Normalización de barras invertidas en `assertNotRetiredEndpoint` (`endpoints.ts`), eliminación de `(-Infinity)-(-Infinity)=NaN` en comparadores de tags sin fecha y últimos `localeCompare` (`guardrails.ts`, `pruneService.ts`, `tagService.ts`), validación de tipos para todos los escalares/objetos YAML restantes en `inventory.ts`, paridad `AbortSignal.any` en `executeDirectHop` (`ssrfGuard.ts`), inyección de `env` en `CliRuntimeDeps` con pruebas negativas de clave Ed25519 incorrecta en SARIF (`convergenceHardeningR2.test.ts`) y ajuste final de anclas en la Matriz de Conformidad.
 
 ### Añadido
-- Suite determinista L14 Property-Based, Metamórfica, Stateful MBT y Fuzzing Acotado (`tests/unit/propertyAndFuzz.test.ts`), pruebas de endurecimiento Ronda 1 (`tests/unit/convergenceHardeningR1.test.ts`), aserciones de contrato MCP `outputSchema`/annotations/redacción de webhooks y cobertura ampliada de mutación Stryker (`27` módulos críticos).
-
-### Planificado
-- Publicación soberana en vivo de `v1.1.0` en `npmjs.org` / Official MCP Registry y entrega documental en `docs-11x`.
+- Suite determinista L14 Property-Based, Metamórfica, Stateful MBT y Fuzzing Acotado (`tests/unit/propertyAndFuzz.test.ts`), pruebas de endurecimiento de convergencia Rondas 1–3 (`tests/unit/convergenceHardeningR1.test.ts`, `tests/unit/convergenceHardeningR2.test.ts`), aserciones de contrato MCP `outputSchema`/annotations/redacción de webhooks y cobertura ampliada de mutación Stryker (`27` módulos críticos).
 
 ## [1.1.0] - 2026-12-27
 
