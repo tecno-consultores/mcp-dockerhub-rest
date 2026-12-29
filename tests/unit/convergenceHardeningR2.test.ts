@@ -19,11 +19,13 @@ import { buildErrorToolResult } from '../../src/mcp/outputEnvelope.js';
 import { createDockerHubMcpServer, createServiceContext } from '../../src/mcp/server.js';
 import { DockerHubError } from '../../src/security/errors.js';
 import { assertNoCleartextSecrets, writeAtomicFile0600 } from '../../src/security/fileGuard.js';
+import { computeNMinus1Digest } from '../../src/security/guardrails.js';
 import { redactString } from '../../src/security/redactor.js';
 import { canonicalJson } from '../../src/security/safeMode.js';
 import { safeFetch } from '../../src/security/ssrfGuard.js';
 import { diffNamespaceState, exportComplianceSarif } from '../../src/services/complianceService.js';
 import { auditSecurityPosture, verifyOps11xDigest } from '../../src/services/postureService.js';
+import { planPruneTags } from '../../src/services/pruneService.js';
 import { compareCodeUnits } from '../../src/utils/compact.js';
 import { FakeDockerHubServer } from '../helpers/fakeDockerHubServer.js';
 
@@ -254,18 +256,24 @@ describe('Convergence Round 2 Hardening Proofs (MEDIUM Wave Real-World Suite)', 
     expect(sarifSvc.runs[0]?.results.some((r) => r.ruleId === 'HUB-SEC-016')).toBe(false);
 
     // CLI audit --sarif --baseline --public-key & export-compliance --baseline --public-key
+    const wrongKeys = crypto.generateKeyPairSync('ed25519');
+    const wrongPubPath = path.join(tmpDir, 'ed25519-wrong-pub.pem');
+    writeAtomicFile0600(
+      wrongPubPath,
+      wrongKeys.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    );
     const cliSarif1 = path.join(tmpDir, 'cli-audit.sarif');
     const cliSarif2 = path.join(tmpDir, 'cli-export.sarif');
     const io = {
       stdout: () => undefined,
       stderr: () => undefined,
       isTTY: false,
+    };
+    const deps = {
       env: {
         DOCKERHUB_USERNAME: 'acme',
         DOCKERHUB_TOKEN: 'dckr_pat_FAKE_TEST_ONLY_R2_SARIF',
       },
-    };
-    const deps = {
       hubDeps: { baseUrl, allowLocalOrigin: baseUrl },
       ociDeps: { authBaseUrl: baseUrl, registryBaseUrl: baseUrl, allowLocalOrigin: baseUrl },
     };
@@ -290,6 +298,26 @@ describe('Convergence Round 2 Hardening Proofs (MEDIUM Wave Real-World Suite)', 
     };
     expect(cli1Json.runs[0]?.results.some((r) => r.ruleId === 'HUB-SEC-016')).toBe(false);
 
+    // Negative wrong-Ed25519-key proof proves --public-key is actually verified (exit 6, no file written)
+    const badAuditSarif = path.join(tmpDir, 'cli-audit-badkey.sarif');
+    const badAuditCode = await runCliAsync(
+      [
+        'audit',
+        'acme',
+        '--sarif',
+        badAuditSarif,
+        '--baseline',
+        baselinePath,
+        '--public-key',
+        wrongPubPath,
+        '--json',
+      ],
+      io,
+      deps
+    );
+    expect(badAuditCode).toBe(6);
+    expect(fs.existsSync(badAuditSarif)).toBe(false);
+
     const exportCode = await runCliAsync(
       [
         'export-compliance',
@@ -311,7 +339,24 @@ describe('Convergence Round 2 Hardening Proofs (MEDIUM Wave Real-World Suite)', 
     };
     expect(cli2Json.runs[0]?.results.some((r) => r.ruleId === 'HUB-SEC-016')).toBe(false);
 
-    // MCP hub_export_compliance_sarif accepts baseline_file + ed25519_public_key_file
+    const badExportCode = await runCliAsync(
+      [
+        'export-compliance',
+        'acme',
+        '--out',
+        path.join(tmpDir, 'cli-export-badkey.sarif'),
+        '--baseline',
+        baselinePath,
+        '--public-key',
+        wrongPubPath,
+        '--json',
+      ],
+      io,
+      deps
+    );
+    expect(badExportCode).toBe(6);
+
+    // MCP hub_export_compliance_sarif accepts baseline_file + ed25519_public_key_file and rejects wrong key
     const created = createDockerHubMcpServer({
       runtime,
       hubDeps: { baseUrl, allowLocalOrigin: baseUrl },
@@ -336,6 +381,18 @@ describe('Convergence Round 2 Hardening Proofs (MEDIUM Wave Real-World Suite)', 
         runs: Array<{ results: Array<{ ruleId: string }> }>;
       };
       expect(mcpSarif.runs[0]?.results.some((r) => r.ruleId === 'HUB-SEC-016')).toBe(false);
+
+      const badMcpRes = await client.callTool({
+        name: 'hub_export_compliance_sarif',
+        arguments: {
+          namespace: 'acme',
+          output_path: path.join(tmpDir, 'mcp-badkey.sarif'),
+          baseline_file: baselinePath,
+          ed25519_public_key_file: wrongPubPath,
+        },
+      });
+      expect(badMcpRes.isError).toBe(true);
+      expect(JSON.stringify(badMcpRes.structuredContent)).toContain('SECURITY_ERROR');
     } finally {
       await client.close();
       await created.server.close();
@@ -430,9 +487,11 @@ describe('Convergence Round 2 Hardening Proofs (MEDIUM Wave Real-World Suite)', 
         })
     ).toThrow(/must define "id"/);
 
-    // Retired endpoints blocked across double slashes, dot-segments, percent-encoding, and case
+    // Retired endpoints blocked across double slashes, backslashes, dot-segments, percent-encoding, and case
     for (const bypassPath of [
       '//v2/namespaces/acme/delete-images',
+      '/\\v2/namespaces/acme/delete-images',
+      '\\v2\\namespaces\\acme\\delete-images',
       'v2/namespaces/acme/delete-images',
       '/v2/namespaces/acme/x/../delete-images',
       '/v2/namespaces/acme/%64elete-images',
@@ -443,6 +502,95 @@ describe('Convergence Round 2 Hardening Proofs (MEDIUM Wave Real-World Suite)', 
     }
     // Malformed percent encoding does not crash on safe path
     expect(() => assertNotRetiredEndpoint('/v2/namespaces/acme/repositories/%ZZ')).not.toThrow();
+
+    // Non-string YAML scalars and YAML array accounts fail with CONFIG_ERROR (never raw TypeError)
+    const badYamlCases = [
+      'accounts:\n  a:\n    username: acme\n    token_env: 123\n',
+      'accounts:\n  a:\n    username: acme\n    token_env: R2_PAT\n    account_type: 42\n',
+      'accounts:\n  a:\n    username: acme\n    token_env: R2_PAT\n    token_uuid_env: true\n',
+      'default_account: 99\naccounts:\n  pub:\n    account_type: anonymous\n',
+      'accounts:\n  - username: acme\n',
+    ];
+    badYamlCases.forEach((yamlBody, idx) => {
+      const fPath = path.join(tmpDir, `inv-r3-bad-${String(idx)}.yaml`);
+      writeAtomicFile0600(fPath, yamlBody);
+      expect(() =>
+        loadRuntimeConfig({ DOCKERHUB_INVENTORY_FILE: fPath, R2_PAT: 'fake_r2_pat' })
+      ).toThrowError(DockerHubError);
+    });
+  });
+
+  it('tie-breaks undated tags without NaN in guardrails/pruneService and honors init.signal on executeDirectHop', async () => {
+    const dA = `sha256:${'1'.repeat(64)}`;
+    const dB = `sha256:${'2'.repeat(64)}`;
+    const nMinus1 = computeNMinus1Digest([
+      { name: 'a-tag', digest: dB },
+      { name: 'A-tag', digest: dA },
+    ]);
+    // UTF-16 code-unit order puts 'A-tag' first (N) and 'a-tag' second (N-1) deterministically
+    expect(nMinus1).toBe(dB);
+
+    const origTags = fake.tags.get('acme/webapp')!;
+    fake.tags.set('acme/webapp', [
+      {
+        name: 'z-undated',
+        digest: dB,
+        full_size: 100,
+        last_updated: '',
+        tag_last_pulled: null,
+        tag_status: 'active',
+        images: [],
+      },
+      {
+        name: 'A-undated',
+        digest: dA,
+        full_size: 100,
+        last_updated: '',
+        tag_last_pulled: null,
+        tag_status: 'active',
+        images: [],
+      },
+    ]);
+    try {
+      const pruneCtx = createServiceContext({
+        runtime: loadRuntimeConfig({
+          DOCKERHUB_USERNAME: 'acme',
+          DOCKERHUB_TOKEN: 'dckr_pat_FAKE_TEST_ONLY_R3',
+          DOCKERHUB_PROFILE: 'release-ops',
+          DOCKERHUB_ALLOW_WRITES: 'true',
+        }),
+        hubDeps: { baseUrl, allowLocalOrigin: baseUrl },
+        ociDeps: { authBaseUrl: baseUrl, registryBaseUrl: baseUrl, allowLocalOrigin: baseUrl },
+      });
+      const plan = await planPruneTags(pruneCtx, {
+        namespace: 'acme',
+        repository: 'webapp',
+        keepLast: 1,
+        protectNMinus1: false,
+      });
+      // 'A-undated' kept as keep_last=1, 'z-undated' selected for prune
+      expect(plan.targets.map((t) => t.id)).toEqual(['z-undated']);
+    } finally {
+      fake.tags.set('acme/webapp', origTags);
+    }
+
+    // executeDirectHop honors caller init.signal via AbortSignal.any
+    let receivedAborted = false;
+    await expect(
+      safeFetch(
+        'https://hub.docker.com/v2/',
+        { method: 'GET', signal: AbortSignal.abort(new Error('caller-cancelled')) },
+        {
+          purpose: 'hub',
+          dnsResolver: async () => [{ address: '93.184.216.34' }],
+          fetchFn: async (_input, reqInit) => {
+            receivedAborted = Boolean(reqInit?.signal?.aborted);
+            throw new Error('aborted');
+          },
+        }
+      )
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    expect(receivedAborted).toBe(true);
   });
 
   it('trims verifyOps11xDigest targetDigest, audits org OATs & never-used stale tokens & userinfo/api_key webhooks, and hardens OciClient config resilience', async () => {

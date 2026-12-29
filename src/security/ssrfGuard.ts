@@ -303,14 +303,17 @@ async function consumeOrRedirectHop(
   };
 }
 
-function buildPinnedReqInit(init: RequestInit, timeoutMs: number, agent: Agent): UndiciRequestInit {
+function buildRequestSignal(init: RequestInit, timeoutMs: number): AbortSignal {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+  return init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+}
+
+function buildPinnedReqInit(init: RequestInit, timeoutMs: number, agent: Agent): UndiciRequestInit {
   return {
     method: init.method ?? 'GET',
     headers: buildUndiciHeaders(init.headers),
     redirect: 'manual',
-    signal,
+    signal: buildRequestSignal(init, timeoutMs),
     dispatcher: agent,
     ...(typeof init.body === 'string' ? { body: init.body } : {}),
   };
@@ -349,7 +352,7 @@ async function executeDirectHop(
     const response = await fn(parsed.toString(), {
       ...init,
       redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: buildRequestSignal(init, timeoutMs),
     });
     return await consumeOrRedirectHop(response, parsed, guard, remainingHops);
   } catch (err) {

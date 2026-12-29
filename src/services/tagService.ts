@@ -17,7 +17,7 @@ import {
   validateRepository,
   validateTag,
 } from '../security/validators.js';
-import { definedFields } from '../utils/compact.js';
+import { compareCodeUnits, definedFields } from '../utils/compact.js';
 import type { HubRepoRecord, HubTagRecord, ServiceContext } from './types.js';
 
 export interface DeleteTagPlanInput {
@@ -114,7 +114,7 @@ function platformKeys(inspection: OciManifestInspection): string[] {
     .map((p) =>
       p.variant ? `${p.os}/${p.architecture}/${p.variant}` : `${p.os}/${p.architecture}`
     )
-    .sort((a, b) => a.localeCompare(b));
+    .sort(compareCodeUnits);
 }
 
 export async function compareTags(

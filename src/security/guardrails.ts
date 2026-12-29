@@ -3,7 +3,7 @@
 
 import type { AccountConfig, RuntimeConfig } from '../config/inventory.js';
 import { profileAllows, type ToolsetProfile } from '../config/profiles.js';
-import { definedFields } from '../utils/compact.js';
+import { compareCodeUnits, definedFields } from '../utils/compact.js';
 import { securityError } from './errors.js';
 import { validateSafeRegex } from './validators.js';
 
@@ -111,8 +111,10 @@ function parseTimestampMs(iso?: string): number {
 }
 
 function compareTagsNewestFirst(a: TagSummaryLike, b: TagSummaryLike): number {
-  const diff = parseTimestampMs(b.last_updated) - parseTimestampMs(a.last_updated);
-  return diff !== 0 ? diff : a.name.localeCompare(b.name);
+  const aMs = parseTimestampMs(a.last_updated);
+  const bMs = parseTimestampMs(b.last_updated);
+  if (aMs !== bMs) return bMs > aMs ? 1 : -1;
+  return compareCodeUnits(a.name, b.name);
 }
 
 function collectDistinctDigests(tags: readonly TagSummaryLike[]): string[] {

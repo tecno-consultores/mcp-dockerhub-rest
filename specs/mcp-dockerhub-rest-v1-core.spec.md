@@ -115,11 +115,11 @@ Para entregar la mayor utilidad práctica en v1 sin complejidad innecesaria ni s
 | REQ-ID | Priority | Status | Implementation | Verification Test | Notes |
 | :--- | :---: | :---: | :--- | :--- | :--- |
 | REQ-001 | MUST | PASS | `src/version.ts:L13` | `tests/unit/configInventory.test.ts:L36` | Wave 1 — TS strict (`Node >= 20.19.0`), HTTPS-only, zero docker.sock/SSH |
-| REQ-002 | MUST | PASS | `src/config/inventory.ts:L270` | `tests/unit/configInventory.test.ts:L55` | Wave 1 — Single/multi-account split-credential `*_env` config |
+| REQ-002 | MUST | PASS | `src/config/inventory.ts:L287` | `tests/unit/configInventory.test.ts:L55` | Wave 1 — Single/multi-account split-credential `*_env` config |
 | REQ-003 | MUST | PASS | `src/security/fileGuard.ts:L96` | `tests/unit/securityFoundation.test.ts:L60` | Wave 1 — POSIX `0600`, anti-symlink, atomic writes, exit `6` on cleartext |
 | REQ-004 | MUST | PASS | `src/security/validators.ts:L25` | `tests/unit/securityFoundation.test.ts:L126` | Wave 1 — Strict validators, ReDoS-safe regexes, HTTPS webhook URLs, `SEC-17` |
 | REQ-005 | MUST | PASS | `src/security/redactor.ts:L106` | `tests/unit/securityFoundation.test.ts:L246` | Wave 1 — Fail-closed recursive `SEC-06`/`SEC-10` redactor |
-| REQ-006 | MUST | PASS | `src/security/ssrfGuard.ts:L412` | `tests/unit/securityFoundation.test.ts:L297` | Wave 1 — Allowlist HTTPS `:443`, anti-SSRF DNS, air-gap offline mode |
+| REQ-006 | MUST | PASS | `src/security/ssrfGuard.ts:L415` | `tests/unit/securityFoundation.test.ts:L297` | Wave 1 — Allowlist HTTPS `:443`, anti-SSRF DNS, air-gap offline mode |
 | REQ-007 | MUST | PASS | `src/client/hubAuth.ts:L128` | `tests/unit/clientHubOci.test.ts:L125` | Wave 1 — Single-flight `/v2/auth/token`, proactive refresh, scoped OCI Bearer |
 | REQ-008 | MUST | PASS | `src/client/rateLimiter.ts:L64` | `tests/unit/clientHubOci.test.ts:L202` | Wave 1 — Rate-limit tracker, `429 Retry-After` backoff, circuit breaker |
 | REQ-009 | MUST | PASS | `src/client/endpoints.ts:L42` | `tests/unit/clientHubOci.test.ts:L79` | Wave 1 — Hard local block `RETIRED_ENDPOINT_FORBIDDEN` on Dec-2023 routes (normalized) |
@@ -131,9 +131,9 @@ Para entregar la mayor utilidad práctica en v1 sin complejidad innecesaria ni s
 | REQ-015 | MUST | PASS | `src/security/guardrails.ts:L73` | `tests/unit/guardrailsAndSafeMode.test.ts:L44` | Wave 2 — Read-only default (`sre-ro`) & layered write enablement |
 | REQ-016 | MUST | PASS | `src/security/guardrails.ts:L94` | `tests/unit/guardrailsAndSafeMode.test.ts:L44` | Wave 2 — Layered guardrails `D1`–`D8` (incl. non-overridable `D7`) |
 | REQ-017 | MUST | PASS | `src/security/safeMode.ts:L178` | `tests/unit/guardrailsAndSafeMode.test.ts:L185` | Wave 2 — HMAC-SHA256 Hybrid Safe Mode (`TTL <= 300s`, `timingSafeEqual`, anti-replay) |
-| REQ-018 | MUST | PASS | `src/services/pruneService.ts:L243` | `tests/unit/guardrailsAndSafeMode.test.ts:L315` | Wave 2 — Policy-driven `hub_prune_tags_plan` (`max_delete <= 100`, D1–D3/D8) |
+| REQ-018 | MUST | PASS | `src/services/pruneService.ts:L247` | `tests/unit/guardrailsAndSafeMode.test.ts:L315` | Wave 2 — Policy-driven `hub_prune_tags_plan` (`max_delete <= 100`, D1–D3/D8) |
 | REQ-019 | MUST | PASS | `src/mcp/server.ts:L106` | `tests/protocol/mcpSdkContract.test.ts:L62` | Wave 2 — 36 tools (`19/28/35/36`), 4 resources, 4 prompts over `InMemoryTransport` |
-| REQ-020 | MUST | PASS | `src/services/postureService.ts:L187` | `tests/unit/secOpsAndCompliance.test.ts:L47` | Wave 2 + v1.1.0 — `HUB-SEC-001..016` (`postureRules.ts`), Ops-11X digest/N-1 verifier, verified drift, SARIF 2.1.0 `0600` |
+| REQ-020 | MUST | PASS | `src/services/postureService.ts:L192` | `tests/unit/secOpsAndCompliance.test.ts:L47` | Wave 2 + v1.1.0 — `HUB-SEC-001..016` (`postureRules.ts`), Ops-11X digest/N-1 verifier, verified drift, SARIF 2.1.0 `0600` |
 | REQ-021 | MUST | PASS | `src/http/streamableServer.ts:L122` | `tests/unit/httpStreamable.test.ts:L277` | Wave 3 — Hardened Stateless Streamable HTTP, RBAC/JWT, OSHP, `/healthz`, `/metrics` |
 | REQ-022 | MUST | PASS | `src/cli.ts:L433` | `tests/unit/cliCommands.test.ts:L82` | Wave 3 — 13 CLI subcommands (incl. `plan`), `QA-CLI-TTY-01`, `--json`/`--quiet-ok <= 512 B`, exit `6` |
 | REQ-023 | SHOULD | PASS | `src/cli/doctor.ts:L172` | `tests/unit/cliCommands.test.ts:L247` | Wave 3 — SSRF-guarded `doctor --live` update check & `upgrade` |

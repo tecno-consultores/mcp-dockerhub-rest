@@ -34,7 +34,7 @@ function decodePathSafely(rawPath: string): string {
 function normalizeEndpointPath(endpointPath: string): string {
   const withoutQuery = endpointPath.split(/[?#]/)[0]!;
   const decoded = decodePathSafely(withoutQuery);
-  const collapsed = decoded.replace(/\/+/g, '/');
+  const collapsed = decoded.replace(/\\/g, '/').replace(/\/+/g, '/');
   const prefixed = collapsed.startsWith('/') ? collapsed : `/${collapsed}`;
   return new URL(prefixed, HUB_API_BASE_URL).pathname.replace(/\/+/g, '/');
 }

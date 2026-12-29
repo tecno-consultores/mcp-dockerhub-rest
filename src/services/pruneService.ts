@@ -15,7 +15,7 @@ import {
   validateRepository,
   validateSafeRegex,
 } from '../security/validators.js';
-import { definedFields } from '../utils/compact.js';
+import { compareCodeUnits, definedFields } from '../utils/compact.js';
 import type { HubRepoRecord, HubTagRecord, ServiceContext } from './types.js';
 
 const DEFAULT_KEEP_LAST = 2;
@@ -221,11 +221,15 @@ function evaluateOneTag(
   return true;
 }
 
+function comparePruneTagsNewestFirst(a: HubTagRecord, b: HubTagRecord): number {
+  const aMs = parseUpdatedMs(a.last_updated);
+  const bMs = parseUpdatedMs(b.last_updated);
+  if (aMs !== bMs) return bMs > aMs ? 1 : -1;
+  return compareCodeUnits(a.name, b.name);
+}
+
 function evaluatePruneCandidates(evalCtx: EvaluationContext): EvaluationAccumulator {
-  const sorted = [...evalCtx.allTags].sort((a, b) => {
-    const diff = parseUpdatedMs(b.last_updated) - parseUpdatedMs(a.last_updated);
-    return diff !== 0 ? diff : a.name.localeCompare(b.name);
-  });
+  const sorted = [...evalCtx.allTags].sort(comparePruneTagsNewestFirst);
   const { protectedNames, exclusions } = precomputeProtectedNames(sorted, evalCtx);
   const acc: EvaluationAccumulator = {
     targets: [],

@@ -40,18 +40,26 @@ export interface RuntimeConfig {
 
 interface RawInventoryFile {
   readonly version?: unknown;
-  readonly default_account?: string;
-  readonly accounts?: Record<string, unknown>;
+  readonly default_account?: unknown;
+  readonly accounts?: unknown;
 }
 
 interface RawAccountEntry {
   readonly username?: unknown;
-  readonly token_env?: string;
-  readonly account_type?: string;
+  readonly token_env?: unknown;
+  readonly account_type?: unknown;
   readonly default_namespace?: unknown;
   readonly allow_writes?: unknown;
   readonly protected_repos?: unknown;
-  readonly token_uuid_env?: string;
+  readonly token_uuid_env?: unknown;
+}
+
+function readOptionalStringField(raw: unknown, label: string): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string') {
+    throw configError(`${label} must be a string.`);
+  }
+  return raw;
 }
 
 function readRequiredEnv(env: NodeJS.ProcessEnv, envName: string, accountId: string): string {
@@ -69,7 +77,8 @@ function resolveAccountToken(
   env: NodeJS.ProcessEnv
 ): { readonly token?: string; readonly tokenEnvName?: string } {
   if (accountType === 'anonymous') return {};
-  const envName = entry.token_env?.trim() ?? '';
+  const envName =
+    readOptionalStringField(entry.token_env, `Account "${id}" token_env`)?.trim() ?? '';
   if (!envName) {
     throw configError(`Account "${id}" requires token_env for account_type "${accountType}".`);
   }
@@ -106,26 +115,28 @@ function resolveAllowWritesFlag(
   return raw;
 }
 
-function readOptionalNamespaceField(rawNs: unknown): string | undefined {
-  if (rawNs === undefined) return undefined;
-  if (typeof rawNs !== 'string') {
-    throw configError('Account default_namespace must be a string.');
-  }
-  return rawNs;
-}
-
 function resolveNamespaceForEntry(
   entry: RawAccountEntry,
   accountType: AccountType,
   username?: string
 ): string | undefined {
   if (accountType === 'anonymous') return undefined;
-  const rawNs = readOptionalNamespaceField(entry.default_namespace)?.trim();
+  const rawNs = readOptionalStringField(
+    entry.default_namespace,
+    'Account default_namespace'
+  )?.trim();
   return validateNamespace((rawNs || username!).toLowerCase());
 }
 
-function resolveOptionalUuid(entry: RawAccountEntry, env: NodeJS.ProcessEnv): string | undefined {
-  const key = entry.token_uuid_env?.trim();
+function resolveOptionalUuid(
+  id: string,
+  entry: RawAccountEntry,
+  env: NodeJS.ProcessEnv
+): string | undefined {
+  const key = readOptionalStringField(
+    entry.token_uuid_env,
+    `Account "${id}" token_uuid_env`
+  )?.trim();
   if (!key) return undefined;
   const val = env[key]?.trim();
   return val || undefined;
@@ -148,7 +159,8 @@ function assertAccountEntryObject(raw: unknown, id: string): RawAccountEntry {
 
 function buildAccountFromRaw(id: string, rawEntry: unknown, env: NodeJS.ProcessEnv): AccountConfig {
   const entry = assertAccountEntryObject(rawEntry, id);
-  const accountType = parseAccountType(entry.account_type);
+  const rawType = readOptionalStringField(entry.account_type, `Account "${id}" account_type`);
+  const accountType = parseAccountType(rawType);
   const username = resolveAccountUsername(id, entry, accountType);
   const tokenInfo = resolveAccountToken(id, entry, accountType, env);
   return {
@@ -160,7 +172,7 @@ function buildAccountFromRaw(id: string, rawEntry: unknown, env: NodeJS.ProcessE
     ...definedFields({
       username,
       defaultNamespace: resolveNamespaceForEntry(entry, accountType, username),
-      tokenUuid: resolveOptionalUuid(entry, env),
+      tokenUuid: resolveOptionalUuid(id, entry, env),
     }),
   };
 }
@@ -196,12 +208,20 @@ function parseInventoryContent(rawText: string): RawInventoryFile {
   return file;
 }
 
+function extractAccountsRecord(rawAccounts: unknown): Record<string, unknown> {
+  if (typeof rawAccounts !== 'object' || rawAccounts === null || Array.isArray(rawAccounts)) {
+    throw configError('Inventory file must define at least one account under "accounts".');
+  }
+  return rawAccounts as Record<string, unknown>;
+}
+
 function resolveDefaultAccountId(
   parsed: RawInventoryFile,
   accounts: ReadonlyMap<string, AccountConfig>
 ): string {
   const firstId = [...accounts.keys()][0]!;
-  const defaultId = parsed.default_account?.trim() || firstId;
+  const rawDefault = readOptionalStringField(parsed.default_account, 'default_account')?.trim();
+  const defaultId = rawDefault || firstId;
   if (!accounts.has(defaultId)) {
     throw configError(`default_account "${defaultId}" does not exist in inventory.`);
   }
@@ -215,7 +235,7 @@ function loadInventoryAccounts(
   const parsed = parseInventoryContent(
     readSecureFileUtf8(inventoryFile, { requireMode0600: true })
   );
-  const entries = Object.entries(parsed.accounts ?? {});
+  const entries = Object.entries(extractAccountsRecord(parsed.accounts));
   if (entries.length === 0) {
     throw configError('Inventory file must define at least one account under "accounts".');
   }
