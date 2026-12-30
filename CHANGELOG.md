@@ -7,8 +7,12 @@ All notable changes to `@sinfallas/mcp-dockerhub-rest` are documented in this fi
 
 ## [Unreleased]
 
+### Added
+- **27-Module Stryker Mutation Certification (`84.41%` MSI):** Added `tests/unit/mutationHardeningV12.test.ts` raising unit/protocol/integration coverage to `21` files / `80/80` tests (`99.63%` lines / `97.55%` branches / `99.72%` functions) and certifying all `27` critical Stryker modules at **`84.41%` MSI** (`3,361` killed, `78` timeout, `0` errors across `4,074` scored mutants; `postureRules.ts` `97.54%`, `safePlanExecutor.ts` `97.85%`, `webhookService.ts` `95.38%`, `outputEnvelope.ts` `86.58%`).
+- **Milestone 4 Graduated (`100%` Complete):** Published `@sinfallas/mcp-dockerhub-rest@1.2.0` live on `npmjs.org` and the Official MCP Registry (`io.github.tecno-consultores/mcp-dockerhub-rest@1.2.0`), passed live clean-room `./scripts/smoke-npmjs-install.sh 1.2.0`, certified standalone `mcp-dockerhub-lab` Round 2 (`6/6` offline scenarios, `23/23` BATS, `4/4` Node harness tests), and delivered Single-Writer EN/ES handoff proposals to `docs-11x/propuestas/` and `ops-11x-website/propuestas/`.
+
 ### Planned
-- Update `docs-11x` portal documentation for `v1.2.0` and evaluate v2 multi-registry opt-in adapters.
+- Evaluate v2 multi-registry opt-in OCI Registry v2 adapters (GHCR, Zot, Harbor) and automated SBOM/attestation diffing (`Milestone 5`).
 
 ## [1.2.0] - 2026-12-29
 
