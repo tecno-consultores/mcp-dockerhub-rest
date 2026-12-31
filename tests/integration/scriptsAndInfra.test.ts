@@ -199,6 +199,11 @@ describe('Real-World Shell Scripts, Compose, Makefile, Lefthook & Package Allowl
     expect(secScript).not.toContain('MCP_DOCKERHUB_SKIP_TRIVY');
     expect(secScript).toContain('--read-only');
 
+    const auditScript = fs.readFileSync(path.join(REPO_ROOT, 'scripts/auditar-infra.sh'), 'utf8');
+    expect(auditScript).toContain('--tmpfs /tmp:rw,noexec,nosuid,nodev,size=1g');
+    const onlineSection = auditScript.slice(auditScript.indexOf('if [ "${OFFLINE}" = false ];'));
+    expect(onlineSection).not.toContain('size=128m');
+
     const pubScript = fs.readFileSync(path.join(REPO_ROOT, 'scripts/publicar-mcp.sh'), 'utf8');
     expect(pubScript).not.toContain('source "${REPO_ROOT}/.env"');
     expect(pubScript).not.toContain('--no-git-checks');

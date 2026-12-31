@@ -86,7 +86,7 @@ if [ "${OFFLINE}" = false ]; then
   echo "▶ [QA-11X] Auditing lockfile vulnerabilities with Trivy DB..."
   docker run --rm --restart=no --init \
     --read-only \
-    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=1g \
     --cpus="${QA_CPU_LIMIT:-2.0}" \
     --memory="${QA_MEM_LIMIT:-2g}" \
     --pids-limit="${QA_PIDS_LIMIT:-256}" \
