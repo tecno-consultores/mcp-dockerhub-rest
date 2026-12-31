@@ -4,7 +4,7 @@
     {
       "qa-11x": {
         "standard": "QA-11X v3.27",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "project": "mcp-dockerhub-rest",
         "tier": "enterprise",
         "owner": "Tecno Consultores"
@@ -13,7 +13,7 @@
   ],
   "unique-id": "mcp-dockerhub-rest-architecture",
   "name": "mcp-dockerhub-rest Zero-Trust Container Registry Governance Architecture (FINOS CALM)",
-  "description": "Declarative trust-boundary architecture for @sinfallas/mcp-dockerhub-rest v1.2.0 (standalone TypeScript/Node >=20.19 MCP server and 13-subcommand CLI over Docker Hub REST API v2 and Docker Hub OCI Registry v2 with undici.Agent DNS pinning, multi-account split-credential inventory, read-only default, D1-D8 guardrails, portable HMAC Hybrid Safe Mode + 0600 anti-replay journal, DOCKERHUB_DATA_DIR HTTP file confinement, Ops-11X N-1/digest verification, and local 0600 SARIF 2.1.0 export).",
+  "description": "Declarative trust-boundary architecture for @sinfallas/mcp-dockerhub-rest v1.2.1 (standalone TypeScript/Node >=20.19 MCP server and 13-subcommand CLI over Docker Hub REST API v2 and Docker Hub OCI Registry v2 with undici.Agent DNS pinning, multi-account split-credential inventory, read-only default, D1-D8 guardrails, portable HMAC Hybrid Safe Mode + 0600 anti-replay journal, DOCKERHUB_DATA_DIR HTTP file confinement, Ops-11X N-1/digest verification, and local 0600 SARIF 2.1.0 export).",
   "nodes": [
     {
       "unique-id": "mcp-ai-client",
@@ -48,7 +48,7 @@
     {
       "unique-id": "oci-blob-cdn",
       "node-type": "system",
-      "name": "Signed OCI Config Blob CDNs (*.cloudflare.docker.com / *.r2.cloudflarestorage.com)",
+      "name": "Signed OCI Config Blob CDNs (*.cloudflare.docker.com / *.cloudfront.docker.com / *.r2.cloudflarestorage.com)",
       "description": "Allowlisted HTTPS :443 presigned OCI config blob redirect targets (<= 256 KiB streaming cap) where cross-origin Authorization and Cookie headers are stripped before following 307 redirects."
     },
     {

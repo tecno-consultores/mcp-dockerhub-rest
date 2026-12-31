@@ -1,6 +1,6 @@
 {
   "name": "@sinfallas/mcp-dockerhub-rest",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "mcpName": "io.github.tecno-consultores/mcp-dockerhub-rest",
   "description": "Zero-trust standalone Model Context Protocol (MCP) server and agent-first CLI for Docker Hub REST API v2 and OCI Registry v2 with D1-D8 guardrails, HMAC Hybrid Safe Mode, Ops-11X N-1 verification, and SARIF 2.1.0 export.",
   "keywords": [

@@ -368,6 +368,18 @@ describe('Wave 1 Security Foundation (REQ-003, REQ-004, REQ-005, REQ-006)', () =
     expect(
       assertAllowedOutboundUrl('https://cdn.cloudflare.docker.com/blob', 'oci-blob').hostname
     ).toBe('cdn.cloudflare.docker.com');
+    expect(
+      assertAllowedOutboundUrl('https://production.cloudfront.docker.com/blob', 'oci-blob').hostname
+    ).toBe('production.cloudfront.docker.com');
+    expect(
+      assertAllowedOutboundUrl('https://cdn.cloudfront.docker.com/blob', 'oci-blob').hostname
+    ).toBe('cdn.cloudfront.docker.com');
+    expect(() =>
+      assertAllowedOutboundUrl('https://evil-cloudfront.docker.com/blob', 'oci-blob')
+    ).toThrowError(/not allowlisted/);
+    expect(() =>
+      assertAllowedOutboundUrl('https://evil.cloudfront.net/blob', 'oci-blob')
+    ).toThrowError(/not allowlisted/);
     expect(assertAllowedOutboundUrl('https://hooks.example.org/cb', 'webhook').hostname).toBe(
       'hooks.example.org'
     );
@@ -442,6 +454,34 @@ describe('Wave 1 Security Foundation (REQ-003, REQ-004, REQ-005, REQ-006)', () =
     expect(okRes.status).toBe(200);
     expect(okRes.bodyText).toBe('{"ok":true}');
     expect(secondHopAuth).toBeNull();
+
+    // Cross-origin 307 redirect to Docker Hub CloudFront OCI blob CDN strips Authorization & Cookie
+    let cfHop = 0;
+    let cfSecondAuth: string | null = 'sentinel';
+    const cfRes = await safeFetch(
+      'https://registry-1.docker.io/v2/acme/webapp/blobs/sha256:' + 'b'.repeat(64),
+      { method: 'GET', headers: { authorization: 'Bearer secret-oci-tok', cookie: 's=1' } },
+      {
+        purpose: 'oci',
+        dnsResolver: publicDns,
+        fetchFn: async (_url, init) => {
+          cfHop += 1;
+          if (cfHop === 1) {
+            return new Response(null, {
+              status: 307,
+              headers: { location: 'https://production.cloudfront.docker.com/blob-cf' },
+            });
+          }
+          const h = new Headers(init?.headers);
+          cfSecondAuth = h.get('authorization');
+          expect(h.get('cookie')).toBeNull();
+          return new Response('{"cdn":"cloudfront"}', { status: 200 });
+        },
+      }
+    );
+    expect(cfRes.status).toBe(200);
+    expect(cfRes.bodyText).toBe('{"cdn":"cloudfront"}');
+    expect(cfSecondAuth).toBeNull();
 
     // Redirect to non-allowlisted host blocked
     await expect(

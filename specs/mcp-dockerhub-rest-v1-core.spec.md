@@ -7,9 +7,9 @@
 - **Status:** `APPROVED`
 - **Origin:** `FORWARD`
 - **Scope:** `src/`, `schemas/`, `architecture/`, `package.json`, `server.json`, `scripts/`, `tests/`
-- **Updated:** `2026-12-29`
+- **Updated:** `2026-12-31`
 - **Repository:** `tecno-consultores/mcp-dockerhub-rest` (`MIT`, público)
-- **Package:** `@sinfallas/mcp-dockerhub-rest` (`v1.2.0`, `Node.js >= 20.19.0`, TypeScript estricto, distribución `npmjs` + Official MCP Registry)
+- **Package:** `@sinfallas/mcp-dockerhub-rest` (`v1.2.1`, `Node.js >= 20.19.0`, TypeScript estricto, distribución `npmjs` + Official MCP Registry)
 - **Ecosystem Alignment:** Familia `Ops-11X` (hermano *standalone* zero-trust de `@sinfallas/mcp-proxmox-rest`, `@sinfallas/mcp-mikrotik-rest` y `@sinfallas/mcp-nginx-proxy-manager`; `0` acoplamiento de código con `ops-11x` o `qa-11x`)
 
 > [!NOTE]

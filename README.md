@@ -10,7 +10,7 @@
 - **Repository:** [`tecno-consultores/mcp-dockerhub-rest`](https://github.com/tecno-consultores/mcp-dockerhub-rest) · **License:** `MIT`
 - **Package & Registry:** npmjs [`@sinfallas/mcp-dockerhub-rest`](https://www.npmjs.com/package/@sinfallas/mcp-dockerhub-rest) · Official MCP Registry [`io.github.tecno-consultores/mcp-dockerhub-rest`](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.tecno-consultores/mcp-dockerhub-rest)
 - **Governance Tier:** **QA-11X Enterprise** (`.qa-11x.json` v3 · FINOS CALM 1.2 · EARS Spec-Driven Development `30/30 PASS`)
-- **Status:** `v1.2.0` — Converged Enterprise security hardening, exact UTF-8 error envelope bounds, PAT+OAT SecOps auditing, L14 PBT/fuzzing & full real-world suites certified
+- **Status:** `v1.2.1` — Converged Enterprise security hardening, exact UTF-8 error envelope bounds, PAT+OAT SecOps auditing, CloudFront OCI blob CDN parity, L14 PBT/fuzzing & full real-world suites certified
 
 ---
 
@@ -18,7 +18,7 @@
 
 `@sinfallas/mcp-dockerhub-rest` fills the **Container Registry & Image Lifecycle Governance** pillar inside Ops-11X alongside [`@sinfallas/mcp-proxmox-rest`](https://github.com/tecno-consultores/mcp-proxmox-rest), [`@sinfallas/mcp-mikrotik-rest`](https://github.com/tecno-consultores/mcp-mikrotik-rest), and [`@sinfallas/mcp-nginx-proxy-manager`](https://github.com/tecno-consultores/mcp-nginx-proxy-manager) — with **zero `/var/run/docker.sock` mounts, zero SSH, HTTPS `:443`-only egress, read-only default (`sre-ro`), and HMAC-SHA256 Hybrid Safe Mode plans**.
 
-## Key Capabilities (`v1.2.0`)
+## Key Capabilities (`v1.2.1`)
 
 - **Dual Native Client:** Docker Hub REST API v2 (`https://hub.docker.com/v2/namespaces/...`, single-flight `POST /v2/auth/token`, `X-RateLimit-*` + `429 Retry-After` backoff, per-account circuit breaker, bounded pagination, PAT + OAT support) + Docker Hub OCI Registry v2 (`auth.docker.io` / `registry-1.docker.io` + signed blob CDNs with cross-origin `Authorization` stripping on `307`, multi-arch child config resolution, `401`/`429`/circuit breaker resilience, and `RateLimit-*` pull telemetry).
 - **36 Curated MCP Tools in 4 Profiles + 4 Resources + 4 Prompts:**

@@ -51,12 +51,20 @@ const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
 const ALLOWLIST_EXACT: Readonly<Record<OutboundPurpose, readonly string[]>> = {
   hub: ['hub.docker.com'],
   oci: ['auth.docker.io', 'registry-1.docker.io'],
-  'oci-blob': ['registry-1.docker.io', 'production.cloudflare.docker.com'],
+  'oci-blob': [
+    'registry-1.docker.io',
+    'production.cloudflare.docker.com',
+    'production.cloudfront.docker.com',
+  ],
   'npm-update': ['registry.npmjs.org'],
   webhook: [],
 };
 
-const BLOB_CDN_SUFFIXES = ['.cloudflare.docker.com', '.r2.cloudflarestorage.com'];
+const BLOB_CDN_SUFFIXES = [
+  '.cloudflare.docker.com',
+  '.cloudfront.docker.com',
+  '.r2.cloudflarestorage.com',
+];
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 function isAllowedWebhookHost(lower: string): boolean {

@@ -10,7 +10,7 @@
 - **Repositorio:** [`tecno-consultores/mcp-dockerhub-rest`](https://github.com/tecno-consultores/mcp-dockerhub-rest) · **Licencia:** `MIT`
 - **Paquete y Registro:** npmjs [`@sinfallas/mcp-dockerhub-rest`](https://www.npmjs.com/package/@sinfallas/mcp-dockerhub-rest) · Official MCP Registry [`io.github.tecno-consultores/mcp-dockerhub-rest`](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.tecno-consultores/mcp-dockerhub-rest)
 - **Nivel de Gobernanza:** **QA-11X Enterprise** (`.qa-11x.json` v3 · FINOS CALM 1.2 · Desarrollo Guiado por Especificaciones EARS `30/30 PASS`)
-- **Estado:** `v1.2.0` — Endurecimiento de seguridad Enterprise convergido, tope exacto UTF-8 en sobres de error, auditoría SecOps PAT+OAT, suite L14 PBT/fuzzing y pruebas reales certificadas
+- **Estado:** `v1.2.1` — Endurecimiento de seguridad Enterprise convergido, tope exacto UTF-8 en sobres de error, auditoría SecOps PAT+OAT, paridad CDN CloudFront OCI, suite L14 PBT/fuzzing y pruebas reales certificadas
 
 ---
 
@@ -18,7 +18,7 @@
 
 `@sinfallas/mcp-dockerhub-rest` cubre el pilar de **Gobernanza de Registros de Contenedores y Ciclo de Vida de Imágenes** dentro de Ops-11X junto a [`@sinfallas/mcp-proxmox-rest`](https://github.com/tecno-consultores/mcp-proxmox-rest), [`@sinfallas/mcp-mikrotik-rest`](https://github.com/tecno-consultores/mcp-mikrotik-rest) y [`@sinfallas/mcp-nginx-proxy-manager`](https://github.com/tecno-consultores/mcp-nginx-proxy-manager) — con **cero montaje de `/var/run/docker.sock`, cero SSH, tráfico saliente solo HTTPS `:443`, modo solo lectura por defecto (`sre-ro`) y Hybrid Safe Mode con planes firmados HMAC-SHA256**.
 
-## Capacidades Clave (`v1.2.0`)
+## Capacidades Clave (`v1.2.1`)
 
 - **Cliente Dual Nativo:** Docker Hub API REST v2 (`https://hub.docker.com/v2/namespaces/...`, `POST /v2/auth/token` single-flight, backoff `X-RateLimit-*` + `429 Retry-After`, *circuit breaker* por cuenta, paginación acotada, soporte PAT y OAT) + Registry OCI v2 (`auth.docker.io` / `registry-1.docker.io` + CDNs firmadas con eliminación de `Authorization` en `307`, resolución de config en índices multi-arch, resiliencia `401`/`429`/circuit breaker y cuotas `RateLimit-*`).
 - **36 Herramientas MCP en 4 Perfiles + 4 Recursos + 4 Prompts:**
