@@ -13,6 +13,7 @@ import { diffNamespaceState, exportComplianceSarif } from '../services/complianc
 import { getImmutableTags, verifyImmutableTags } from '../services/immutableService.js';
 import { auditSecurityPosture, verifyOps11xDigest } from '../services/postureService.js';
 import { getRepository, listRepositories } from '../services/repoService.js';
+import { diffSbomAttestations } from '../services/sbomDiffService.js';
 import { compareTags, getTag, inspectOciManifest, listTags } from '../services/tagService.js';
 import {
   listAccessTokens,
@@ -50,6 +51,7 @@ const RO_ANNOTATIONS: ToolAnnotations = {
 
 const OPT_ACCOUNT = z.string().min(1).max(64).optional();
 const OPT_LIMIT = z.number().int().min(1).max(500).optional();
+const OPT_REGISTRY = z.string().min(3).max(253).optional();
 
 function buildAccountReadTools(): ToolDefinition[] {
   return [
@@ -200,7 +202,7 @@ function buildRepoAndTagReadTools(): ToolDefinition[] {
       name: 'hub_inspect_oci_manifest',
       title: 'Inspect OCI Manifest / Multi-Arch Index',
       description:
-        'Inspect OCI manifest/index digest, platforms, config labels, and attestations without downloading layers.',
+        'Inspect OCI manifest/index digest, platforms, config labels, and attestations without downloading layers (optional opt-in registry).',
       minProfile: 'sre-ro',
       annotations: RO_ANNOTATIONS,
       inputSchema: {
@@ -208,6 +210,7 @@ function buildRepoAndTagReadTools(): ToolDefinition[] {
         namespace: z.string().min(2).max(255),
         repository: z.string().min(1).max(255),
         reference: z.string().min(1).max(128),
+        registry: OPT_REGISTRY,
         include_config: z.boolean().optional(),
         include_referrers: z.boolean().optional(),
       },
@@ -218,6 +221,7 @@ function buildRepoAndTagReadTools(): ToolDefinition[] {
           reference: args['reference'] as string,
           ...definedFields({
             account: args['account'] as string | undefined,
+            registry: args['registry'] as string | undefined,
             includeConfig: args['include_config'] as boolean | undefined,
             includeReferrers: args['include_referrers'] as boolean | undefined,
           }),
@@ -226,7 +230,8 @@ function buildRepoAndTagReadTools(): ToolDefinition[] {
     {
       name: 'hub_compare_tags',
       title: 'Compare Two Image Tags/Digests',
-      description: 'Compare digests, sizes, and platform matrices between two OCI references.',
+      description:
+        'Compare digests, sizes, and platform matrices between two OCI references (optional opt-in registry).',
       minProfile: 'sre-ro',
       annotations: RO_ANNOTATIONS,
       inputSchema: {
@@ -235,6 +240,7 @@ function buildRepoAndTagReadTools(): ToolDefinition[] {
         repository: z.string().min(1).max(255),
         base_ref: z.string().min(1).max(128),
         target_ref: z.string().min(1).max(128),
+        registry: OPT_REGISTRY,
       },
       handler: (args, ctx) =>
         compareTags(ctx, {
@@ -242,7 +248,39 @@ function buildRepoAndTagReadTools(): ToolDefinition[] {
           repository: args['repository'] as string,
           baseRef: args['base_ref'] as string,
           targetRef: args['target_ref'] as string,
-          ...definedFields({ account: args['account'] as string | undefined }),
+          ...definedFields({
+            account: args['account'] as string | undefined,
+            registry: args['registry'] as string | undefined,
+          }),
+        }),
+    },
+    {
+      name: 'hub_diff_sbom_attestations',
+      title: 'Diff OCI SBOM & Attestations',
+      description:
+        'Diff CycloneDX/SPDX SBOM packages, in-toto predicate types, and Cosign/DSSE signers between two OCI references via Referrers API or inline attestations.',
+      minProfile: 'sre-ro',
+      annotations: RO_ANNOTATIONS,
+      inputSchema: {
+        account: OPT_ACCOUNT,
+        namespace: z.string().min(2).max(255),
+        repository: z.string().min(1).max(255),
+        base_ref: z.string().min(1).max(128),
+        target_ref: z.string().min(1).max(128),
+        registry: OPT_REGISTRY,
+        max_attestations: z.number().int().min(1).max(12).optional(),
+      },
+      handler: (args, ctx) =>
+        diffSbomAttestations(ctx, {
+          namespace: args['namespace'] as string,
+          repository: args['repository'] as string,
+          baseRef: args['base_ref'] as string,
+          targetRef: args['target_ref'] as string,
+          ...definedFields({
+            account: args['account'] as string | undefined,
+            registry: args['registry'] as string | undefined,
+            maxAttestations: args['max_attestations'] as number | undefined,
+          }),
         }),
     },
   ];

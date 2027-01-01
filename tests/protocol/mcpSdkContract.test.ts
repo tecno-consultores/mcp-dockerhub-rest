@@ -59,12 +59,12 @@ describe('Wave 2 Real MCP SDK InMemoryTransport Contract (REQ-012..REQ-015, REQ-
     };
   }
 
-  it('REQ-019 exposes exact 19/28/35/36 tools across 4 profiles plus 4 resources and 4 SEC-17 prompts over InMemoryTransport', async () => {
+  it('REQ-019 & REQ-033 expose exact 20/29/36/37 tools across 4 profiles plus 4 resources and 4 SEC-17 prompts over InMemoryTransport', async () => {
     const expected: Array<[ToolsetProfile, number]> = [
-      ['sre-ro', 19],
-      ['release-ops', 28],
-      ['admin-ops', 35],
-      ['full', 36],
+      ['sre-ro', 20],
+      ['release-ops', 29],
+      ['admin-ops', 36],
+      ['full', 37],
     ];
     for (const [profile, count] of expected) {
       const conn = await connectWithProfile(profile);

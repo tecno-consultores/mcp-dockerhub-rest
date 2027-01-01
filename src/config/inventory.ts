@@ -31,6 +31,9 @@ export interface RuntimeConfig {
   readonly allowOrgMutations: boolean;
   readonly offline: boolean;
   readonly protectedRepos: readonly string[];
+  readonly ociExtraRegistries: readonly string[];
+  readonly ociExtraAuthRealms: readonly string[];
+  readonly ociExtraBlobHosts: readonly string[];
   readonly planSigningSecret?: string;
   readonly planJournalFile?: string;
   readonly dataDir?: string;
@@ -306,6 +309,9 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     allowOrgMutations: settings.allowOrgMutations,
     offline: settings.offline,
     protectedRepos: settings.protectedRepos,
+    ociExtraRegistries: settings.ociExtraRegistries,
+    ociExtraAuthRealms: settings.ociExtraAuthRealms,
+    ociExtraBlobHosts: settings.ociExtraBlobHosts,
     requestTimeoutMs: settings.requestTimeoutMs,
     ...definedFields({
       planSigningSecret: settings.planSigningSecret,

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (C) 2026 Tecno Consultores -->
 
-# Spec 02: Cobertura de Docker Hub API v2 + OCI Registry v2, Catálogo de 36 Herramientas MCP, Perfiles y CLI
+# Spec 02: Cobertura de Docker Hub API v2 + OCI Registry v2/v1.1, Catálogo de 37 Herramientas MCP, Perfiles y CLI
 
 - **Relacionado con:** [mcp-dockerhub-rest-v1-core.spec.md](mcp-dockerhub-rest-v1-core.spec.md)
 - **Superficie objetivo:** Docker Hub REST API v2 (`https://hub.docker.com/v2`) + Docker Hub OCI Registry v2 (`https://auth.docker.io` / `https://registry-1.docker.io/v2`)

@@ -31,6 +31,7 @@ export interface SsrfGuardOptions {
   readonly maxBodyBytes?: number;
   readonly maxRedirects?: number;
   readonly allowLocalOrigin?: string;
+  readonly extraAllowedHosts?: readonly string[];
   readonly dnsResolver?: DnsResolver;
   readonly fetchFn?: FetchFn;
 }
@@ -71,10 +72,24 @@ function isAllowedWebhookHost(lower: string): boolean {
   return lower.length > 0 && lower !== 'localhost' && !lower.endsWith('.localhost');
 }
 
-function hostMatchesPurpose(host: string, purpose: OutboundPurpose): boolean {
+function isExtraOciHost(
+  lower: string,
+  purpose: OutboundPurpose,
+  extraAllowedHosts?: readonly string[]
+): boolean {
+  if ((purpose !== 'oci' && purpose !== 'oci-blob') || !extraAllowedHosts) return false;
+  return extraAllowedHosts.some((allowed) => allowed.toLowerCase() === lower);
+}
+
+function hostMatchesPurpose(
+  host: string,
+  purpose: OutboundPurpose,
+  extraAllowedHosts?: readonly string[]
+): boolean {
   const lower = host.toLowerCase();
   if (purpose === 'webhook') return isAllowedWebhookHost(lower);
   if (ALLOWLIST_EXACT[purpose].includes(lower)) return true;
+  if (isExtraOciHost(lower, purpose, extraAllowedHosts)) return true;
   return purpose === 'oci-blob' && BLOB_CDN_SUFFIXES.some((s) => lower.endsWith(s));
 }
 
@@ -98,14 +113,15 @@ function isAllowedLocalOrigin(origin: string, allowLocalOrigin?: string): boolea
 export function assertAllowedOutboundUrl(
   rawUrl: string,
   purpose: OutboundPurpose,
-  allowLocalOrigin?: string
+  allowLocalOrigin?: string,
+  extraAllowedHosts?: readonly string[]
 ): URL {
   const parsed = parseOutboundUrl(rawUrl);
   if (isAllowedLocalOrigin(parsed.origin, allowLocalOrigin)) return parsed;
   if (!isHttps443(parsed)) {
     throw securityError('SSRF_BLOCKED', 'Only HTTPS :443 outbound requests are permitted.');
   }
-  if (!hostMatchesPurpose(parsed.hostname, purpose)) {
+  if (!hostMatchesPurpose(parsed.hostname, purpose, extraAllowedHosts)) {
     throw securityError(
       'SSRF_BLOCKED',
       `Host "${parsed.hostname}" is not allowlisted for "${purpose}".`
@@ -388,7 +404,12 @@ async function validateTarget(
   purpose: OutboundPurpose,
   guard: SsrfGuardOptions
 ): Promise<URL> {
-  const parsed = assertAllowedOutboundUrl(rawUrl, purpose, guard.allowLocalOrigin);
+  const parsed = assertAllowedOutboundUrl(
+    rawUrl,
+    purpose,
+    guard.allowLocalOrigin,
+    guard.extraAllowedHosts
+  );
   if (!isAllowedLocalOrigin(parsed.origin, guard.allowLocalOrigin)) {
     await assertPublicHostname(parsed.hostname, guard.dnsResolver);
   }

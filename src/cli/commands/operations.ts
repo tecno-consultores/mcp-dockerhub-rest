@@ -22,6 +22,7 @@ import {
   updateRepository,
 } from '../../services/repoService.js';
 import { executePortableSafePlan } from '../../services/safePlanExecutor.js';
+import { diffSbomAttestations } from '../../services/sbomDiffService.js';
 import {
   compareTags,
   getTag,
@@ -184,7 +185,10 @@ const TAG_ACTIONS: Readonly<Record<string, ActionHandler>> = {
       namespace,
       repository,
       reference: requirePositional(pos, 2, 'tag-or-digest'),
-      ...definedFields({ account: getStringFlag(flags, 'account') }),
+      ...definedFields({
+        account: getStringFlag(flags, 'account'),
+        registry: getStringFlag(flags, 'registry'),
+      }),
     });
   },
   compare: (pos, flags, ctx) => {
@@ -194,7 +198,24 @@ const TAG_ACTIONS: Readonly<Record<string, ActionHandler>> = {
       repository,
       baseRef: requirePositional(pos, 2, 'base-ref'),
       targetRef: requirePositional(pos, 3, 'target-ref'),
-      ...definedFields({ account: getStringFlag(flags, 'account') }),
+      ...definedFields({
+        account: getStringFlag(flags, 'account'),
+        registry: getStringFlag(flags, 'registry'),
+      }),
+    });
+  },
+  'sbom-diff': (pos, flags, ctx) => {
+    const { namespace, repository } = validateRepoSlug(requirePositional(pos, 1, 'ns/repo'));
+    return diffSbomAttestations(ctx, {
+      namespace,
+      repository,
+      baseRef: requirePositional(pos, 2, 'base-ref'),
+      targetRef: requirePositional(pos, 3, 'target-ref'),
+      ...definedFields({
+        account: getStringFlag(flags, 'account'),
+        registry: getStringFlag(flags, 'registry'),
+        maxAttestations: getNumberFlag(flags, 'max-attestations'),
+      }),
     });
   },
   'delete-plan': (pos, flags, ctx) => {
@@ -221,7 +242,11 @@ export async function runTagCommand(
   flags: CliFlags,
   ctx: ServiceContext
 ): Promise<unknown> {
-  const action = requirePositional(positionals, 0, 'ls|get|inspect|compare|delete-plan|immutable');
+  const action = requirePositional(
+    positionals,
+    0,
+    'ls|get|inspect|compare|sbom-diff|delete-plan|immutable'
+  );
   const handler = TAG_ACTIONS[action];
   if (!handler) throw validationError(`Unknown tag action "${action}".`);
   return handler(positionals, flags, ctx);

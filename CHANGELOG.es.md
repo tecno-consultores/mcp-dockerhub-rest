@@ -7,8 +7,16 @@ Todos los cambios notables de `@sinfallas/mcp-dockerhub-rest` se documentan en e
 
 ## [Unreleased]
 
-### Planificado
-- Evaluar adaptadores opcionales v2 multi-registry (GHCR, Zot, Harbor) y comparación automatizada de SBOM/attestations (`Hito 5`).
+## [1.3.0] - 2027-01-01
+
+### Añadido
+- **Comparación de SBOM y Attestations OCI v1.1 (`hub_diff_sbom_attestations` + CLI `tag sbom-diff`, `REQ-031`):** Se añadió la herramienta solo lectura #37 en `sre-ro` (`20/29/36/37` por perfil) y el subcomando CLI `tag sbom-diff <ns/repo> <base-ref> <target-ref> [--registry <host>]`:
+  - Descubre attestations mediante la API OCI 1.1 Referrers (`GET /v2/{ns}/{repo}/referrers/{digest}`), descriptores `attestation-manifest` embebidos en el índice OCI y fallback automático OCI 1.1 Referrers Tag Schema (`GET /v2/{ns}/{repo}/manifests/sha256-<hex>` cuando Referrers responde `404`/`405`/`501`).
+  - Descarga hasta `12` manifiestos de attestation y blobs JSON/DSSE acotados (`<= 2 MiB` en streaming y decodificación base64, cero capas de filesystem), analiza sobres DSSE base64, statements in-toto planos, CycloneDX (`components[]`), SPDX (`packages[]` + purls `externalRefs`) y firmantes Cosign/Sigstore/builder con redacción `SEC-06` fail-closed, devolviendo un diff determinista (`compareCodeUnits`) con paquetes añadidos/eliminados/actualizados, `predicateType`s, firmantes y advertencias acotadas.
+- **Allowlist Multi-Registry OCI v1.1 Estrictamente Opt-In (`DOCKERHUB_OCI_EXTRA_REGISTRIES`, `REQ-032`):** Graduación del Hito 5 sin relajar los valores por defecto de Docker Hub v1 (`DOCKERHUB_OCI_EXTRA_REGISTRIES`, `DOCKERHUB_OCI_EXTRA_AUTH_REALMS` y `DOCKERHUB_OCI_EXTRA_BLOB_HOSTS` vacíos `[]` por defecto):
+  - Añade el parámetro opcional `registry` en `hub_inspect_oci_manifest`, `hub_compare_tags`, `hub_diff_sbom_attestations` y `--registry <host>` en CLI para consultar GHCR, Zot, Harbor u otros registros OCI públicos RFC-1123 sobre HTTPS `:443` explícitamente permitidos (máximo `16` hosts, rechazando IPs literales/localhost/comodines/puertos).
+  - Implementa intercambio estándar OCI Distribution v2 `WWW-Authenticate: Bearer` (`src/client/ociAuthChallenge.ts`) con validación fail-closed `SSRF_BLOCKED` del `realm` (permitiendo solo `{registryHost, auth.docker.io, ...DOCKERHUB_OCI_EXTRA_AUTH_REALMS}` sobre HTTPS `:443` con *DNS pinning* `undici.Agent`) y expone `oci_extra_registries` en `dockerhub://guardrails`.
+- **Certificación Enterprise (`REQ-033`):** Añadidas `specs/v130-sbom-diff-and-oci-optin.spec.md` (`3/3` EARS PASS; `33/33` totales) y `tests/unit/v130SbomAndMultiRegistry.test.ts` (`22` archivos de prueba, `87/87` pruebas, **99.71% líneas / 97.62% ramas / 99.75% funciones**, `>= 95%` en cada archivo), Stryker ampliado a `29` módulos críticos (**84.44% MSI**: `ociAuthChallenge.ts` `85.48%`, `sbomDiffService.ts` `84.97%`), grafo AST Graphify actualizado (`1,548` nodos / `4,530` aristas) y paridad `1.3.0` en `package.json`, `server.json`, `schemas/dockerhub-endpoints-v2.json`, FINOS CALM (`7/6/7`), `assets/SKILL.md` y documentación EN/ES.
 
 ## [1.2.1] - 2026-12-31
 

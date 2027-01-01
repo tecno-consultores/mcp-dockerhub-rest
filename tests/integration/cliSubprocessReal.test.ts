@@ -235,7 +235,7 @@ describe('Real-World CLI Subprocess, Symlink Bin, Live HTTP/Stdio Pipes & Cross-
       await gotBoth;
       expect(responses[0]?.['id']).toBe(1);
       const listResult = responses[1]?.['result'] as { tools?: unknown[] } | undefined;
-      expect(listResult?.tools).toHaveLength(19);
+      expect(listResult?.tools).toHaveLength(20);
 
       const exitCode = await new Promise<number | null>((resolve) => {
         child.once('exit', (code) => resolve(code));

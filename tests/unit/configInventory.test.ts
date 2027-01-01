@@ -33,15 +33,15 @@ describe('Wave 1 Config, Profiles & Split-Credential Inventory (REQ-001, REQ-002
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('REQ-001 exposes package metadata and enforces exact 19/28/35/36 profile tool counts', () => {
+  it('REQ-001 exposes package metadata and enforces exact 20/29/36/37 profile tool counts', () => {
     expect(PACKAGE_NAME).toBe('@sinfallas/mcp-dockerhub-rest');
     expect(PACKAGE_VERSION).toMatch(/^\d+\.\d+\.\d+/);
 
-    expect(ALL_TOOL_PROFILES).toHaveLength(36);
-    expect(getToolsForProfile('sre-ro')).toHaveLength(19);
-    expect(getToolsForProfile('release-ops')).toHaveLength(28);
-    expect(getToolsForProfile('admin-ops')).toHaveLength(35);
-    expect(getToolsForProfile('full')).toHaveLength(36);
+    expect(ALL_TOOL_PROFILES).toHaveLength(37);
+    expect(getToolsForProfile('sre-ro')).toHaveLength(20);
+    expect(getToolsForProfile('release-ops')).toHaveLength(29);
+    expect(getToolsForProfile('admin-ops')).toHaveLength(36);
+    expect(getToolsForProfile('full')).toHaveLength(37);
 
     expect(parseToolsetProfile(undefined)).toBe('sre-ro');
     expect(parseToolsetProfile('release-ops')).toBe('release-ops');

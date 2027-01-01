@@ -19,7 +19,7 @@ export interface ToolProfileEntry {
 }
 
 export const ALL_TOOL_PROFILES: readonly ToolProfileEntry[] = [
-  // sre-ro (19)
+  // sre-ro (20)
   { name: 'hub_whoami', minProfile: 'sre-ro', mutating: false },
   { name: 'hub_list_accounts', minProfile: 'sre-ro', mutating: false },
   { name: 'hub_search_public', minProfile: 'sre-ro', mutating: false },
@@ -30,6 +30,7 @@ export const ALL_TOOL_PROFILES: readonly ToolProfileEntry[] = [
   { name: 'hub_get_tag', minProfile: 'sre-ro', mutating: false },
   { name: 'hub_inspect_oci_manifest', minProfile: 'sre-ro', mutating: false },
   { name: 'hub_compare_tags', minProfile: 'sre-ro', mutating: false },
+  { name: 'hub_diff_sbom_attestations', minProfile: 'sre-ro', mutating: false },
   { name: 'hub_get_immutable_tags', minProfile: 'sre-ro', mutating: false },
   { name: 'hub_verify_immutable_tags', minProfile: 'sre-ro', mutating: false },
   { name: 'hub_list_webhooks', minProfile: 'sre-ro', mutating: false },
@@ -39,7 +40,7 @@ export const ALL_TOOL_PROFILES: readonly ToolProfileEntry[] = [
   { name: 'hub_verify_ops11x_digest', minProfile: 'sre-ro', mutating: false },
   { name: 'hub_diff_namespace_state', minProfile: 'sre-ro', mutating: false },
   { name: 'hub_export_compliance_sarif', minProfile: 'sre-ro', mutating: false },
-  // release-ops (+9 => 28)
+  // release-ops (+9 => 29)
   { name: 'hub_create_repository', minProfile: 'release-ops', mutating: true },
   { name: 'hub_update_repository', minProfile: 'release-ops', mutating: true },
   { name: 'hub_delete_tag_plan', minProfile: 'release-ops', mutating: false },
@@ -49,7 +50,7 @@ export const ALL_TOOL_PROFILES: readonly ToolProfileEntry[] = [
   { name: 'hub_update_immutable_tags', minProfile: 'release-ops', mutating: true },
   { name: 'hub_create_webhook', minProfile: 'release-ops', mutating: true },
   { name: 'hub_delete_webhook_plan', minProfile: 'release-ops', mutating: false },
-  // admin-ops (+7 => 35)
+  // admin-ops (+7 => 36)
   { name: 'hub_set_repository_privacy', minProfile: 'admin-ops', mutating: true },
   { name: 'hub_list_access_tokens', minProfile: 'admin-ops', mutating: false },
   { name: 'hub_create_access_token', minProfile: 'admin-ops', mutating: true },
@@ -57,7 +58,7 @@ export const ALL_TOOL_PROFILES: readonly ToolProfileEntry[] = [
   { name: 'hub_list_org_groups', minProfile: 'admin-ops', mutating: false },
   { name: 'hub_list_org_members', minProfile: 'admin-ops', mutating: false },
   { name: 'hub_manage_repo_group_access', minProfile: 'admin-ops', mutating: true },
-  // full (+1 => 36)
+  // full (+1 => 37)
   { name: 'hub_delete_repository_plan', minProfile: 'full', mutating: false },
 ];
 

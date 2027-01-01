@@ -84,7 +84,7 @@ describe('REQ-024, REQ-025 & REQ-026: Manifest Parity, SKILL.md Budget, Offline 
     }
   });
 
-  it('REQ-024 & REQ-026 verify <16 KB SKILL.md, offline endpoints catalog, 36 tools, executable publish scripts, and read-only CI', () => {
+  it('REQ-024, REQ-026 & REQ-033 verify <16 KB SKILL.md, offline endpoints catalog, 37 tools, executable publish scripts, and read-only CI', () => {
     const skillBytes = fs.statSync(path.join(REPO_ROOT, 'assets/SKILL.md')).size;
     expect(skillBytes).toBeGreaterThan(400);
     expect(skillBytes).toBeLessThan(16_384);
@@ -96,12 +96,13 @@ describe('REQ-024, REQ-025 & REQ-026: Manifest Parity, SKILL.md Budget, Offline 
       fs.readFileSync(path.join(REPO_ROOT, 'schemas/dockerhub-endpoints-v2.json'), 'utf8')
     ) as { version: string; operations: unknown[]; retiredEndpointsPermanentlyBlocked: string[] };
     expect(catalog.version).toBe(pkg.version);
-    expect(catalog.operations.length).toBeGreaterThanOrEqual(36);
+    expect(catalog.operations.length).toBeGreaterThanOrEqual(37);
     expect(catalog.retiredEndpointsPermanentlyBlocked).toHaveLength(4);
 
     const runtime = loadRuntimeConfig({ DOCKERHUB_PROFILE: 'full' });
     const created = createDockerHubMcpServer({ runtime });
-    expect(created.registeredToolNames).toHaveLength(36);
+    expect(created.registeredToolNames).toHaveLength(37);
+    expect(created.registeredToolNames).toContain('hub_diff_sbom_attestations');
     expect(created.registeredResourceUris).toHaveLength(4);
     expect(created.registeredPromptNames).toHaveLength(4);
 

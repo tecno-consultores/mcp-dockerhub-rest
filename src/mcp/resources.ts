@@ -42,6 +42,7 @@ function buildGuardrailsState(ctx: ServiceContext) {
     offline: ctx.runtime.offline,
     data_dir_configured: Boolean(ctx.runtime.dataDir),
     protected_repos: ctx.runtime.protectedRepos,
+    oci_extra_registries: ctx.runtime.ociExtraRegistries,
     guardrails: {
       D1: 'Protected repositories wildcard allowlist',
       D2: 'latest, SemVer, and N-1 rollback digest retention',

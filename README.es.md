@@ -9,8 +9,8 @@
 
 - **Repositorio:** [`tecno-consultores/mcp-dockerhub-rest`](https://github.com/tecno-consultores/mcp-dockerhub-rest) · **Licencia:** `MIT`
 - **Paquete y Registro:** npmjs [`@sinfallas/mcp-dockerhub-rest`](https://www.npmjs.com/package/@sinfallas/mcp-dockerhub-rest) · Official MCP Registry [`io.github.tecno-consultores/mcp-dockerhub-rest`](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.tecno-consultores/mcp-dockerhub-rest)
-- **Nivel de Gobernanza:** **QA-11X Enterprise** (`.qa-11x.json` v3 · FINOS CALM 1.2 · Desarrollo Guiado por Especificaciones EARS `30/30 PASS`)
-- **Estado:** `v1.2.1` — Endurecimiento de seguridad Enterprise convergido, tope exacto UTF-8 en sobres de error, auditoría SecOps PAT+OAT, paridad CDN CloudFront OCI, suite L14 PBT/fuzzing y pruebas reales certificadas
+- **Nivel de Gobernanza:** **QA-11X Enterprise** (`.qa-11x.json` v3 · FINOS CALM 1.2 · Desarrollo Guiado por Especificaciones EARS `33/33 PASS`)
+- **Estado:** `v1.3.0` — Comparación de SBOM/attestations OCI v1.1 (`hub_diff_sbom_attestations` + CLI `tag sbom-diff`), allowlist multi-registry OCI v1.1 estrictamente opt-in (`DOCKERHUB_OCI_EXTRA_REGISTRIES` con validación anti-SSRF del realm Bearer) y certificación Enterprise completa
 
 ---
 
@@ -18,11 +18,11 @@
 
 `@sinfallas/mcp-dockerhub-rest` cubre el pilar de **Gobernanza de Registros de Contenedores y Ciclo de Vida de Imágenes** dentro de Ops-11X junto a [`@sinfallas/mcp-proxmox-rest`](https://github.com/tecno-consultores/mcp-proxmox-rest), [`@sinfallas/mcp-mikrotik-rest`](https://github.com/tecno-consultores/mcp-mikrotik-rest) y [`@sinfallas/mcp-nginx-proxy-manager`](https://github.com/tecno-consultores/mcp-nginx-proxy-manager) — con **cero montaje de `/var/run/docker.sock`, cero SSH, tráfico saliente solo HTTPS `:443`, modo solo lectura por defecto (`sre-ro`) y Hybrid Safe Mode con planes firmados HMAC-SHA256**.
 
-## Capacidades Clave (`v1.2.1`)
+## Capacidades Clave (`v1.3.0`)
 
-- **Cliente Dual Nativo:** Docker Hub API REST v2 (`https://hub.docker.com/v2/namespaces/...`, `POST /v2/auth/token` single-flight, backoff `X-RateLimit-*` + `429 Retry-After`, *circuit breaker* por cuenta, paginación acotada, soporte PAT y OAT) + Registry OCI v2 (`auth.docker.io` / `registry-1.docker.io` + CDNs firmadas con eliminación de `Authorization` en `307`, resolución de config en índices multi-arch, resiliencia `401`/`429`/circuit breaker y cuotas `RateLimit-*`).
-- **36 Herramientas MCP en 4 Perfiles + 4 Recursos + 4 Prompts:**
-  - `sre-ro` *(por defecto, 19 herramientas solo lectura)* · `release-ops` *(28)* · `admin-ops` *(35)* · `full` *(36)*.
+- **Cliente Dual Nativo + Multi-Registry OCI v1.1 Opt-In:** Docker Hub API REST v2 (`https://hub.docker.com/v2/namespaces/...`, `POST /v2/auth/token` single-flight, backoff `X-RateLimit-*` + `429 Retry-After`, *circuit breaker* por cuenta, paginación acotada, soporte PAT y OAT) + OCI Distribution v2/v1.1 (`auth.docker.io` / `registry-1.docker.io` + CDNs firmadas con eliminación de `Authorization` en `307`, resolución de config en índices multi-arch, API Referrers + fallback OCI 1.1 `sha256-<hex>`, resiliencia `401`/`429`/circuit breaker y `DOCKERHUB_OCI_EXTRA_REGISTRIES` estrictamente opt-in para GHCR/Zot/Harbor con validación anti-SSRF del realm Bearer; vacío por defecto).
+- **37 Herramientas MCP en 4 Perfiles + 4 Recursos + 4 Prompts:**
+  - `sre-ro` *(por defecto, 20 herramientas solo lectura incl. `hub_diff_sbom_attestations`)* · `release-ops` *(29)* · `admin-ops` *(36)* · `full` *(37)*.
   - Recursos: `dockerhub://accounts`, `dockerhub://guardrails`, `dockerhub://endpoints-catalog`, `dockerhub://rate-limits`.
   - Prompts sanitizados (`SEC-17`): `sop_safe_tag_pruning`, `sop_ops11x_release_gate`, `sop_repository_hardening`, `sop_token_rotation_audit`.
 - **Guardrails `D1`–`D8` y Hybrid Safe Mode Cross-Process:** Arranca en solo lectura (`DOCKERHUB_ALLOW_WRITES=false`). Protege automáticamente `latest`, tags inmutables, tags SemVer, digests de rollback `N-1` (`OPS-BACKUP-BEFORE-MUTATE-01`), bloqueo no anulable contra auto-revocación del token activo (`D7`), cerrojos opt-in para borrado de repos (`D5`) y mutaciones de tokens/orgs (`D6`), y planes firmados HMAC-SHA256 (`TTL <= 300s`, `timingSafeEqual`, verificación portable vía `DOCKERHUB_PLAN_SIGNING_SECRET` + diario persistente `0600` `DOCKERHUB_PLAN_JOURNAL_FILE`).

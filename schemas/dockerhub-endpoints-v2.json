@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0.0",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "package": "@sinfallas/mcp-dockerhub-rest",
-  "updated": "2026-12-31",
+  "updated": "2027-01-01",
   "surfaces": {
     "hubApiBase": "https://hub.docker.com",
     "ociAuthBase": "https://auth.docker.io",
@@ -39,6 +39,18 @@
       "domain": "oci-referrers",
       "method": "GET",
       "path": "/v2/{ns}/{repo}/referrers/{digest}",
+      "surface": "oci"
+    },
+    {
+      "domain": "oci-referrers-tag-fallback",
+      "method": "GET",
+      "path": "/v2/{ns}/{repo}/manifests/sha256-{hex}",
+      "surface": "oci"
+    },
+    {
+      "domain": "oci-attestation-blob",
+      "method": "GET",
+      "path": "/v2/{ns}/{repo}/blobs/{attestationDigest}",
       "surface": "oci"
     },
     { "domain": "search", "method": "GET", "path": "/v2/search/repositories/", "surface": "hub" },

@@ -3,7 +3,7 @@
   "name": "io.github.tecno-consultores/mcp-dockerhub-rest",
   "title": "Docker Hub MCP (Zero-Trust Registry & Safe Mode)",
   "description": "Zero-trust MCP server for Docker Hub API v2 & OCI Registry v2 with Safe Mode pruning & SARIF.",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "websiteUrl": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
   "repository": {
     "url": "https://github.com/tecno-consultores/mcp-dockerhub-rest",
@@ -13,7 +13,7 @@
     {
       "registryType": "npm",
       "identifier": "@sinfallas/mcp-dockerhub-rest",
-      "version": "1.2.1",
+      "version": "1.3.0",
       "transport": {
         "type": "stdio"
       },
@@ -69,6 +69,12 @@
         {
           "name": "DOCKERHUB_DATA_DIR",
           "description": "Explicit base directory confining SARIF/snapshot/baseline file I/O (required fail-closed over Streamable HTTP)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "DOCKERHUB_OCI_EXTRA_REGISTRIES",
+          "description": "Optional comma-separated HTTPS :443 OCI v1.1 registry host allowlist (e.g. ghcr.io, Zot, Harbor); empty by default",
           "isRequired": false,
           "isSecret": false
         }

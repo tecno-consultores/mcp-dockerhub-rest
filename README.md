@@ -9,8 +9,8 @@
 
 - **Repository:** [`tecno-consultores/mcp-dockerhub-rest`](https://github.com/tecno-consultores/mcp-dockerhub-rest) · **License:** `MIT`
 - **Package & Registry:** npmjs [`@sinfallas/mcp-dockerhub-rest`](https://www.npmjs.com/package/@sinfallas/mcp-dockerhub-rest) · Official MCP Registry [`io.github.tecno-consultores/mcp-dockerhub-rest`](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.tecno-consultores/mcp-dockerhub-rest)
-- **Governance Tier:** **QA-11X Enterprise** (`.qa-11x.json` v3 · FINOS CALM 1.2 · EARS Spec-Driven Development `30/30 PASS`)
-- **Status:** `v1.2.1` — Converged Enterprise security hardening, exact UTF-8 error envelope bounds, PAT+OAT SecOps auditing, CloudFront OCI blob CDN parity, L14 PBT/fuzzing & full real-world suites certified
+- **Governance Tier:** **QA-11X Enterprise** (`.qa-11x.json` v3 · FINOS CALM 1.2 · EARS Spec-Driven Development `33/33 PASS`)
+- **Status:** `v1.3.0` — OCI v1.1 SBOM/attestation diffing (`hub_diff_sbom_attestations` + CLI `tag sbom-diff`), strictly opt-in multi-registry OCI v1.1 allowlist (`DOCKERHUB_OCI_EXTRA_REGISTRIES` with SSRF-safe Bearer realm validation), and full Enterprise certification
 
 ---
 
@@ -18,11 +18,11 @@
 
 `@sinfallas/mcp-dockerhub-rest` fills the **Container Registry & Image Lifecycle Governance** pillar inside Ops-11X alongside [`@sinfallas/mcp-proxmox-rest`](https://github.com/tecno-consultores/mcp-proxmox-rest), [`@sinfallas/mcp-mikrotik-rest`](https://github.com/tecno-consultores/mcp-mikrotik-rest), and [`@sinfallas/mcp-nginx-proxy-manager`](https://github.com/tecno-consultores/mcp-nginx-proxy-manager) — with **zero `/var/run/docker.sock` mounts, zero SSH, HTTPS `:443`-only egress, read-only default (`sre-ro`), and HMAC-SHA256 Hybrid Safe Mode plans**.
 
-## Key Capabilities (`v1.2.1`)
+## Key Capabilities (`v1.3.0`)
 
-- **Dual Native Client:** Docker Hub REST API v2 (`https://hub.docker.com/v2/namespaces/...`, single-flight `POST /v2/auth/token`, `X-RateLimit-*` + `429 Retry-After` backoff, per-account circuit breaker, bounded pagination, PAT + OAT support) + Docker Hub OCI Registry v2 (`auth.docker.io` / `registry-1.docker.io` + signed blob CDNs with cross-origin `Authorization` stripping on `307`, multi-arch child config resolution, `401`/`429`/circuit breaker resilience, and `RateLimit-*` pull telemetry).
-- **36 Curated MCP Tools in 4 Profiles + 4 Resources + 4 Prompts:**
-  - `sre-ro` *(default, 19 read-only tools)* · `release-ops` *(28 tools)* · `admin-ops` *(35 tools)* · `full` *(36 tools)*.
+- **Dual Native Client + Opt-In Multi-Registry OCI v1.1:** Docker Hub REST API v2 (`https://hub.docker.com/v2/namespaces/...`, single-flight `POST /v2/auth/token`, `X-RateLimit-*` + `429 Retry-After` backoff, per-account circuit breaker, bounded pagination, PAT + OAT support) + OCI Distribution v2/v1.1 (`auth.docker.io` / `registry-1.docker.io` + signed blob CDNs with cross-origin `Authorization` stripping on `307`, multi-arch child config resolution, Referrers API + OCI 1.1 `sha256-<hex>` tag fallback, `401`/`429`/circuit breaker resilience, and strictly opt-in `DOCKERHUB_OCI_EXTRA_REGISTRIES` for GHCR/Zot/Harbor with SSRF-safe `WWW-Authenticate` Bearer realm validation; empty by default).
+- **37 Curated MCP Tools in 4 Profiles + 4 Resources + 4 Prompts:**
+  - `sre-ro` *(default, 20 read-only tools incl. `hub_diff_sbom_attestations`)* · `release-ops` *(29 tools)* · `admin-ops` *(36 tools)* · `full` *(37 tools)*.
   - Resources: `dockerhub://accounts`, `dockerhub://guardrails`, `dockerhub://endpoints-catalog`, `dockerhub://rate-limits`.
   - Prompts (`SEC-17` sanitized): `sop_safe_tag_pruning`, `sop_ops11x_release_gate`, `sop_repository_hardening`, `sop_token_rotation_audit`.
 - **Layered `D1`–`D8` Guardrails & Cross-Process Hybrid Safe Mode:** Starts read-only (`DOCKERHUB_ALLOW_WRITES=false`). Automatically protects `latest`, immutable tags, SemVer tags, `N-1` rollback digests (`OPS-BACKUP-BEFORE-MUTATE-01`), non-overridable self-token protection (`D7`), opt-in latches for repo deletion (`D5`) and token/org writes (`D6`), and HMAC-SHA256 signed plans (`TTL <= 300s`, `timingSafeEqual`, portable verification via `DOCKERHUB_PLAN_SIGNING_SECRET` + persistent `0600` anti-replay journal `DOCKERHUB_PLAN_JOURNAL_FILE`).
@@ -74,5 +74,5 @@ MCP_HTTP_TOKEN="<32+-char-random-secret>" DOCKERHUB_DATA_DIR="/var/lib/mcp-docke
 
 ## Specification & Governance Documents
 
-- **Specs (`specs/`):** [Core EARS Spec (`REQ-001`..`REQ-030`, 30/30 PASS)](specs/mcp-dockerhub-rest-v1-core.spec.md) · [API & 36-Tool Catalog](specs/02-dockerhub-api-coverage-and-tools.md) · [Architecture](specs/03-architecture-and-modules.md) · [Guardrails & SecOps](specs/04-security-guardrails-and-ops11x.md) · [QA Pyramid & Lab](specs/05-qa-11x-test-pyramid-and-lab.md)
+- **Specs (`specs/`):** [Core EARS Spec (`REQ-001`..`REQ-030`, 30/30 PASS)](specs/mcp-dockerhub-rest-v1-core.spec.md) · [v1.3.0 SBOM & Opt-In Multi-Registry Spec (`REQ-031`..`REQ-033`, 3/3 PASS)](specs/v130-sbom-diff-and-oci-optin.spec.md) · [API & 37-Tool Catalog](specs/02-dockerhub-api-coverage-and-tools.md) · [Architecture](specs/03-architecture-and-modules.md) · [Guardrails & SecOps](specs/04-security-guardrails-and-ops11x.md) · [QA Pyramid & Lab](specs/05-qa-11x-test-pyramid-and-lab.md)
 - **Governance:** [AGENTS.md](AGENTS.md) · [ROADMAP.md](ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) · [TESTING.md](TESTING.md) · [SECURITY.md](SECURITY.md) · [ADR-0001](docs/adr/0001-record-architecture-decisions.md) · [FINOS CALM Architecture](architecture/mcp-dockerhub-rest.calm.json)

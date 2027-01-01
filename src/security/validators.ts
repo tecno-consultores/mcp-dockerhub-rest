@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Tecno Consultores
 
+import * as net from 'node:net';
 import { validationError } from './errors.js';
 
 const NAMESPACE_RE = /^[a-z0-9][a-z0-9._-]{1,254}$/;
@@ -255,6 +256,44 @@ const UNSAFE_CODE_RANGES: readonly (readonly [number, number])[] = [
 
 function isUnsafeControlCode(code: number): boolean {
   return UNSAFE_CODE_RANGES.some(([lo, hi]) => code >= lo && code <= hi);
+}
+
+const HOST_LABEL_CHARS_RE = /^[a-z0-9-]{1,63}$/;
+const MAX_EXTRA_HOSTS = 16;
+
+function isValidHostLabel(label: string): boolean {
+  return HOST_LABEL_CHARS_RE.test(label) && !label.startsWith('-') && !label.endsWith('-');
+}
+
+function isBlockedHostname(host: string): boolean {
+  if (host.length === 0 || host.length > 253) return true;
+  if (net.isIP(host) !== 0) return true;
+  return host === 'localhost' || host.endsWith('.localhost');
+}
+
+export function validateRegistryHost(value: string): string {
+  const host = value.trim().toLowerCase();
+  const labels = host.split('.');
+  if (isBlockedHostname(host) || labels.length < 2 || !labels.every(isValidHostLabel)) {
+    throw validationError(
+      `Invalid OCI registry host "${value.trim()}". Expected lowercase public DNS hostname without scheme or port.`
+    );
+  }
+  return host;
+}
+
+export function parseExtraHostList(raw: string | undefined, envName: string): readonly string[] {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return [];
+  const items = trimmed
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  const unique = [...new Set(items.map((item) => validateRegistryHost(item)))];
+  if (unique.length > MAX_EXTRA_HOSTS) {
+    throw validationError(`${envName} allows at most ${String(MAX_EXTRA_HOSTS)} hosts.`);
+  }
+  return unique;
 }
 
 export function sanitizePromptText(input: string, maxLen = 512): string {

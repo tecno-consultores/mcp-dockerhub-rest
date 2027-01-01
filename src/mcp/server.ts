@@ -55,6 +55,9 @@ export function buildAccountBundles(options: {
     const hub = new HubClient(account, { ...common, ...options.hubDeps });
     const oci = new OciClient(account, {
       ...common,
+      extraRegistries: options.runtime.ociExtraRegistries,
+      extraAuthRealms: options.runtime.ociExtraAuthRealms,
+      extraBlobHosts: options.runtime.ociExtraBlobHosts,
       rateLimiter: hub.rateLimiter,
       circuitBreaker: hub.circuitBreaker,
       ...options.ociDeps,

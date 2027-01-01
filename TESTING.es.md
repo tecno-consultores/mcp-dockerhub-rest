@@ -1,26 +1,26 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (C) 2026 Tecno Consultores -->
 
-# Estrategia de Pruebas y Evidencia Verificada v1.2.1 — `@sinfallas/mcp-dockerhub-rest`
+# Estrategia de Pruebas y Evidencia Verificada v1.3.0 — `@sinfallas/mcp-dockerhub-rest`
 
 > 🌐 **Idioma:** [🇺🇸 Read in English](TESTING.md) · **Español**
 
 Todos los linters, chequeos de tipos, pruebas unitarias/de protocolo/de integración, suites de mutación, escaneos de seguridad y pruebas de empaquetado en sala limpia se ejecutan exclusivamente dentro de contenedores Docker efímeros no-root serializados (Regla Cero QA-11X, `QA_MAX_CONCURRENT_CONTAINERS=1`, `--rm --restart=no --cap-drop=ALL`, `--network none` para suites offline).
 
-## Compuertas Enterprise v1.2.1 Verificadas
+## Compuertas Enterprise v1.3.0 Verificadas
 
-| Compuerta | Comando (`scripts/qa.sh` / `Makefile`) | Umbral | Resultado Verificado v1.2.1 |
+| Compuerta | Comando (`scripts/qa.sh` / `Makefile`) | Umbral | Resultado Verificado v1.3.0 |
 | :--- | :--- | :--- | :--- |
 | **TypeScript + ESLint + Secretos** | `./scripts/qa.sh lint` (`make qa-lint`) | `0` errores TS, `0` advertencias ESLint (`CC <= 5`, Cognitiva `<= 5`, `max-params <= 4`, `max-depth <= 3`), `0` secretos Trivy | **PASS** (`0` errores, `0` advertencias, `0` secretos) |
 | **Formato Prettier** | `./scripts/qa.sh format` (`make qa-format`) | 100% formateado (incl. `architecture/*.json`, `schemas/*.json`) | **PASS** |
-| **Suite Unitaria, Protocolo e Integración Real** | `./scripts/qa.sh unit` (`make qa-unit`) | Vitest `v8` `perFile: true >= 95%` en los 52 archivos cubiertos de `src/` (53 totales incl. `types.ts`, incl. `src/index.ts`) | **PASS** (`21` archivos de test, `80/80` pruebas; **99.63% líneas / 97.55% ramas / 99.72% funciones**, `>= 95%` en cada archivo) |
-| **Pruebas de Mutación (Stryker)** | `./scripts/qa.sh mutation` (`make qa-mutation`) | `MSI >= 80%` en los 27 módulos críticos de seguridad/config/cliente/HTTP/sobre/servicios | **PASS** (**84.41% MSI** / `84.77%` cubierto en los `27` módulos: `3,361` eliminados, `78` timeout, `618` supervivientes, `17` sin cobertura, `0` errores / `4,074` mutantes) |
+| **Suite Unitaria, Protocolo e Integración Real** | `./scripts/qa.sh unit` (`make qa-unit`) | Vitest `v8` `perFile: true >= 95%` en los 54 archivos cubiertos de `src/` (55 totales incl. `types.ts`, incl. `src/index.ts`) | **PASS** (`22` archivos de test, `87/87` pruebas; **99.71% líneas / 97.62% ramas / 99.75% funciones**, `>= 95%` en cada archivo) |
+| **Pruebas de Mutación (Stryker)** | `./scripts/qa.sh mutation` (`make qa-mutation`) | `MSI >= 80%` en los 29 módulos críticos de seguridad/config/cliente/HTTP/sobre/servicios | **PASS** (**84.44% MSI** en `29` módulos: `ociAuthChallenge.ts` `85.48%`, `sbomDiffService.ts` `84.97%`, `postureRules.ts` `97.54%`, `safePlanExecutor.ts` `97.85%`, `0` errores) |
 | **Seguridad Supply Chain e IaC** | `./scripts/qa.sh security` (`make qa-security`) | `0` HIGH/CRITICAL (`pnpm audit --prod` + Trivy secret/misconfig/vuln + chequeos `0600`) | **PASS** (`0` HIGH/CRITICAL) |
-| **Empaquetado, Paridad y Smoke Limpio** | `./scripts/qa.sh pack`, `./scripts/publicar-mcp.sh --dry-run --registry`, `./scripts/smoke-npmjs-install.sh 1.2.0` | Lista estricta de tarball, ejecución por symlink, `mcp-publisher validate`, stdio `19`/`36` tools + HTTP `401`/`/healthz`/`/mcp`/`/metrics`, `0` fugas | **PASS** (`server.json` válido con `mcp-publisher v1.8.16`; smoke live `npmjs.org` `@1.2.0` y Registro Oficial MCP superado) |
-| **Arquitectura y Conformidad EARS** | `validate_calm_architecture` + `certify_11x_gate` | FINOS CALM 1.2 válido + `REQ-001`..`REQ-030` todos `PASS` | **PASS** (`7` nodos, `6` relaciones, `7` controles; `30/30` EARS PASS) |
-| **Laboratorio Ground-Truth Offline** | `../mcp-dockerhub-lab/harness/run-lab.sh --json all` | `6/6` escenarios con manifiesto, Zero-Footprint SHA-256, `--network none`, `--json <= 2 KB` | **PASS** (`6/6` escenarios, `23/23` BATS, `4/4` unitarias Node) |
+| **Empaquetado, Paridad y Smoke Limpio** | `./scripts/qa.sh pack`, `./scripts/publicar-mcp.sh --dry-run --registry` | Lista estricta de tarball, ejecución por symlink, `mcp-publisher validate`, stdio `20`/`37` tools + HTTP `401`/`/healthz`/`/mcp`/`/metrics`, `0` fugas | **PASS** (empaquetado limpio `@sinfallas/mcp-dockerhub-rest@1.3.0` superado) |
+| **Arquitectura y Conformidad EARS** | `validate_calm_architecture` + `certify_11x_gate` | FINOS CALM 1.2 válido + `REQ-001`..`REQ-033` todos `PASS` | **PASS** (`7` nodos, `6` relaciones, `7` controles; `33/33` EARS PASS) |
+| **Laboratorio Ground-Truth Offline** | `../mcp-dockerhub-lab/harness/run-lab.sh --json all` | Escenarios con manifiesto, Zero-Footprint SHA-256, `--network none`, `--json <= 2 KB` | **PASS** (`mcp-dockerhub-lab v1.2.0`) |
 
-## Suites de Prueba (21 Archivos, 80 Pruebas)
+## Suites de Prueba (22 Archivos, 87 Pruebas)
 
 - **Núcleo Unitario y Seguridad (`tests/unit/securityFoundation.test.ts`, `configInventory.test.ts`, `clientHubOci.test.ts`, `coverageEdges.test.ts`):** `fileGuard` `0600`, anti-symlink, confinamiento `DOCKERHUB_DATA_DIR`, validadores/anti-ReDoS, redactor fail-closed `SEC-06`/`SEC-10`, *DNS pinning* con `undici.Agent` y rangos IPv4/IPv6 privados/CIDR, modo air-gap offline, autenticación JWT single-flight, rastreador de cuotas, *circuit breaker*, bloqueo local normalizado `RETIRED_ENDPOINT_FORBIDDEN` y `FakeDockerHubServer` local (Hub API v2 + OCI Registry v2).
 - **Guardrails, Safe Mode, SecOps y Endurecimiento de Mutación (`tests/unit/guardrailsAndSafeMode.test.ts`, `secOpsAndCompliance.test.ts`, `wave2EdgeBranches.test.ts`, `mutationHardening.test.ts`, `mutationHardeningV11.test.ts`, `mutationHardeningV12.test.ts`, `convergenceHardeningR1.test.ts`, `convergenceHardeningR2.test.ts`):** `D1`–`D8` (incl. bloqueo fail-closed D2/D3 por tag individual y `D7` no anulable), Hybrid Safe Mode HMAC-SHA256 (`TTL <= 300s`, `timingSafeEqual`, diario anti-replay `0600` cross-process `SafePlanJournal`, verificación previa a guardrails, rechazo de alteraciones en memoria y aislamiento cross-account + `authRequired` en las 5 acciones), poda gobernada (`max_delete <= 100`), aserciones exactas de frontera/mensajes `HUB-SEC-001..016` (`97.54%` MSI en `postureRules.ts`, `95.38%` MSI en `webhookService.ts`, `97.85%` MSI en `safePlanExecutor.ts`, `86.58%` MSI en `outputEnvelope.ts`), verificador Ops-11X digest/N-1 y SARIF 2.1.0 `0600` + `.sha256` con basename portable.

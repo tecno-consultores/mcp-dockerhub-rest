@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import { configError } from '../security/errors.js';
-import { validateNamespace } from '../security/validators.js';
+import { parseExtraHostList, validateNamespace } from '../security/validators.js';
 import { definedFields } from '../utils/compact.js';
 import { parseToolsetProfile, type ToolsetProfile } from './profiles.js';
 
@@ -22,6 +22,9 @@ export interface EnvSettings {
   readonly allowOrgMutations: boolean;
   readonly offline: boolean;
   readonly protectedRepos: readonly string[];
+  readonly ociExtraRegistries: readonly string[];
+  readonly ociExtraAuthRealms: readonly string[];
+  readonly ociExtraBlobHosts: readonly string[];
   readonly planSigningSecret?: string;
   readonly planJournalFile?: string;
   readonly dataDir?: string;
@@ -114,6 +117,18 @@ export function loadEnvSettings(env: NodeJS.ProcessEnv = process.env): EnvSettin
     allowOrgMutations: parseBoolFlag(env['DOCKERHUB_ALLOW_ORG_MUTATIONS'], false),
     offline: parseBoolFlag(env['DOCKERHUB_OFFLINE'], false),
     protectedRepos: parseCommaList(env['DOCKERHUB_PROTECTED_REPOS']),
+    ociExtraRegistries: parseExtraHostList(
+      env['DOCKERHUB_OCI_EXTRA_REGISTRIES'],
+      'DOCKERHUB_OCI_EXTRA_REGISTRIES'
+    ),
+    ociExtraAuthRealms: parseExtraHostList(
+      env['DOCKERHUB_OCI_EXTRA_AUTH_REALMS'],
+      'DOCKERHUB_OCI_EXTRA_AUTH_REALMS'
+    ),
+    ociExtraBlobHosts: parseExtraHostList(
+      env['DOCKERHUB_OCI_EXTRA_BLOB_HOSTS'],
+      'DOCKERHUB_OCI_EXTRA_BLOB_HOSTS'
+    ),
     requestTimeoutMs: parseTimeoutMs(env['DOCKERHUB_TIMEOUT_MS']),
     ...definedFields({
       username: parseOptionalString(env['DOCKERHUB_USERNAME']),

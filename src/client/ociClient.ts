@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Tecno Consultores
 
 import type { AccountConfig } from '../config/inventory.js';
-import { DockerHubError } from '../security/errors.js';
+import { DockerHubError, securityError } from '../security/errors.js';
 import { redactString } from '../security/redactor.js';
 import {
   safeFetch,
@@ -11,16 +11,25 @@ import {
   type SafeFetchResult,
   type SsrfGuardOptions,
 } from '../security/ssrfGuard.js';
+import { validateRegistryHost } from '../security/validators.js';
 import { definedFields } from '../utils/compact.js';
 import { CircuitBreaker } from './circuitBreaker.js';
 import { OCI_AUTH_BASE_URL, OCI_REGISTRY_BASE_URL, OciEndpoints } from './endpoints.js';
 import type { SleepFn } from './hubClient.js';
+import {
+  assertAllowedAuthRealm,
+  buildChallengeTokenUrl,
+  parseWwwAuthenticateBearer,
+} from './ociAuthChallenge.js';
 import { computeRetryDelayMs, RateLimitTracker } from './rateLimiter.js';
 
 const CONFIG_BLOB_MAX_BYTES = 256 * 1024;
+export const ATTESTATION_BLOB_MAX_BYTES = 2 * 1024 * 1024;
 const TOKEN_REFRESH_LEAD_MS = 30_000;
 const DEFAULT_TOKEN_TTL_S = 300;
 const MAX_OCI_RATE_RETRIES = 2;
+const DEFAULT_DOCKERHUB_OCI_HOST = 'registry-1.docker.io';
+const REFERRERS_FALLBACK_STATUSES = new Set([404, 405, 501]);
 
 export const OCI_ACCEPT_HEADER = [
   'application/vnd.oci.image.index.v1+json',
@@ -52,10 +61,12 @@ export interface OciAttestationEntry {
   readonly digest: string;
   readonly mediaType: string;
   readonly artifactType?: string;
-  readonly source: 'index-attestation' | 'referrers';
+  readonly source: 'index-attestation' | 'referrers' | 'referrers-tag';
+  readonly annotations?: Readonly<Record<string, string>>;
 }
 
 export interface OciManifestInspection {
+  readonly registry?: string;
   readonly repository: string;
   readonly reference: string;
   readonly digest: string;
@@ -78,6 +89,10 @@ export interface OciClientDeps {
   readonly authBaseUrl?: string;
   readonly registryBaseUrl?: string;
   readonly allowLocalOrigin?: string;
+  readonly extraRegistries?: readonly string[];
+  readonly extraAuthRealms?: readonly string[];
+  readonly extraBlobHosts?: readonly string[];
+  readonly registryBaseOverrides?: Readonly<Record<string, string>>;
   readonly offline?: boolean;
   readonly timeoutMs?: number;
   readonly dnsResolver?: DnsResolver;
@@ -91,6 +106,20 @@ export interface OciClientDeps {
 export interface InspectManifestOptions {
   readonly includeConfig?: boolean;
   readonly includeReferrers?: boolean;
+  readonly includeReferrerTagFallback?: boolean;
+  readonly registry?: string;
+}
+
+export interface FetchOciBlobOptions {
+  readonly registry?: string;
+  readonly maxBodyBytes?: number;
+  readonly accept?: string;
+}
+
+interface ResolvedRegistryTarget {
+  readonly host: string;
+  readonly baseUrl: string;
+  readonly isDefaultHub: boolean;
 }
 
 interface CachedOciToken {
@@ -184,14 +213,16 @@ function extractPlatforms(descriptors: readonly RawManifestDescriptor[]): OciPla
 
 function toAttestationEntry(
   desc: RawManifestWithDigest,
-  source: 'index-attestation' | 'referrers'
+  source: 'index-attestation' | 'referrers' | 'referrers-tag'
 ): OciAttestationEntry {
+  const annotations = desc.annotations ? redactLabels(desc.annotations) : undefined;
   return {
     digest: desc.digest,
     mediaType: desc.mediaType ?? 'application/vnd.in-toto+json',
     source,
     ...definedFields({
       artifactType: desc.artifactType ?? desc.annotations?.['vnd.docker.reference.type'],
+      annotations,
     }),
   };
 }
@@ -335,6 +366,7 @@ function buildRegistryHttpError(status: number, refLabel: string): DockerHubErro
 }
 
 interface OciRequestSpec {
+  readonly target: ResolvedRegistryTarget;
   readonly ns: string;
   readonly repo: string;
   readonly url: string;
@@ -344,9 +376,19 @@ interface OciRequestSpec {
   readonly maxBodyBytes?: number;
 }
 
+function clampBlobBytes(requested?: number): number {
+  if (requested === undefined) return ATTESTATION_BLOB_MAX_BYTES;
+  return Math.max(1024, Math.min(requested, ATTESTATION_BLOB_MAX_BYTES));
+}
+
+function buildAuthHeaderMap(token?: string): Record<string, string> {
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
+
 function shouldTripOciBreaker(err: unknown): boolean {
   if (!(err instanceof DockerHubError)) return false;
-  return err.code === 'NETWORK_ERROR' || (err.code === 'AUTH_FAILED' && err.retryable);
+  if (err.httpStatus === 401 || err.httpStatus === 403) return false;
+  return err.code === 'NETWORK_ERROR' || err.retryable;
 }
 
 export class OciClient {
@@ -369,9 +411,15 @@ export class OciClient {
     this.circuitBreaker = rt.circuitBreaker;
   }
 
-  async headManifest(ns: string, repo: string, ref: string): Promise<OciHeadResult> {
-    const url = OciEndpoints.manifestUrl(ns, repo, ref, this.registryBase());
-    const res = await this.ociRequestWithResilience({ ns, repo, url, method: 'HEAD' });
+  async headManifest(
+    ns: string,
+    repo: string,
+    ref: string,
+    registry?: string
+  ): Promise<OciHeadResult> {
+    const target = this.resolveRegistryTarget(registry);
+    const url = OciEndpoints.manifestUrl(ns, repo, ref, target.baseUrl);
+    const res = await this.ociRequestWithResilience({ target, ns, repo, url, method: 'HEAD' });
     if (res.status === 404) return { exists: false, status: 404 };
     this.assertRegistryOk(res, `${ns}/${repo}:${ref}`);
     return {
@@ -390,18 +438,52 @@ export class OciClient {
     ref: string,
     options: InspectManifestOptions = {}
   ): Promise<OciManifestInspection> {
-    const url = OciEndpoints.manifestUrl(ns, repo, ref, this.registryBase());
-    const res = await this.ociRequestWithResilience({ ns, repo, url, method: 'GET' });
+    const target = this.resolveRegistryTarget(options.registry);
+    const url = OciEndpoints.manifestUrl(ns, repo, ref, target.baseUrl);
+    const res = await this.ociRequestWithResilience({ target, ns, repo, url, method: 'GET' });
     this.assertRegistryOk(res, `${ns}/${repo}:${ref}`);
-    return this.buildInspection({ ns, repo, ref, res, options });
+    return this.buildInspection({ target, ns, repo, ref, res, options });
+  }
+
+  async fetchRawManifest(
+    ns: string,
+    repo: string,
+    ref: string,
+    registry?: string
+  ): Promise<Record<string, unknown>> {
+    const target = this.resolveRegistryTarget(registry);
+    const url = OciEndpoints.manifestUrl(ns, repo, ref, target.baseUrl);
+    const res = await this.ociRequestWithResilience({ target, ns, repo, url, method: 'GET' });
+    this.assertRegistryOk(res, `${ns}/${repo}@${ref}`);
+    return parseOciJson<Record<string, unknown>>(res.bodyText, 'raw-manifest');
+  }
+
+  async fetchJsonBlob(
+    ns: string,
+    repo: string,
+    digest: string,
+    options: FetchOciBlobOptions = {}
+  ): Promise<string> {
+    const target = this.resolveRegistryTarget(options.registry);
+    const url = OciEndpoints.blobUrl(ns, repo, digest, target.baseUrl);
+    const res = await this.ociRequestWithResilience({
+      target,
+      ns,
+      repo,
+      url,
+      method: 'GET',
+      accept: options.accept ?? 'application/json, application/vnd.in-toto+json, */*',
+      purpose: 'oci-blob',
+      maxBodyBytes: clampBlobBytes(options.maxBodyBytes),
+    });
+    this.assertRegistryOk(res, `${ns}/${repo}@${digest}`);
+    return res.bodyText;
   }
 
   async getScopedToken(ns: string, repo: string): Promise<string> {
-    const key = this.tokenCacheKey(ns, repo);
-    const cached = this.tokenCache.get(key);
-    if (cached && this.nowMs() + TOKEN_REFRESH_LEAD_MS < cached.expiresAtMs) {
-      return cached.token;
-    }
+    const key = this.tokenCacheKey(DEFAULT_DOCKERHUB_OCI_HOST, ns, repo);
+    const cached = this.getFreshCachedToken(key);
+    if (cached) return cached;
     const existing = this.inflightTokens.get(key);
     if (existing) return existing;
     const promise = this.fetchScopedToken(ns, repo, key).finally(() => {
@@ -411,15 +493,44 @@ export class OciClient {
     return promise;
   }
 
-  private tokenCacheKey(ns: string, repo: string): string {
-    return `${this.account.id}|${ns}/${repo}|pull`;
+  private getFreshCachedToken(key: string): string | undefined {
+    const cached = this.tokenCache.get(key);
+    if (cached && this.nowMs() + TOKEN_REFRESH_LEAD_MS < cached.expiresAtMs) {
+      return cached.token;
+    }
+    return undefined;
+  }
+
+  private tokenCacheKey(host: string, ns: string, repo: string): string {
+    return `${this.account.id}|${host}|${ns}/${repo}|pull`;
   }
 
   private registryBase(): string {
     return this.deps.registryBaseUrl ?? OCI_REGISTRY_BASE_URL;
   }
 
+  private resolveExtraRegistryTarget(trimmed: string): ResolvedRegistryTarget {
+    const host = validateRegistryHost(trimmed);
+    if (!(this.deps.extraRegistries ?? []).includes(host)) {
+      throw securityError(
+        'SSRF_BLOCKED',
+        `OCI registry "${host}" is not enabled in DOCKERHUB_OCI_EXTRA_REGISTRIES.`
+      );
+    }
+    const baseUrl = this.deps.registryBaseOverrides?.[host] ?? `https://${host}`;
+    return { host, baseUrl, isDefaultHub: false };
+  }
+
+  private resolveRegistryTarget(registry?: string): ResolvedRegistryTarget {
+    const trimmed = registry?.trim().toLowerCase() ?? '';
+    if (!trimmed || trimmed === DEFAULT_DOCKERHUB_OCI_HOST) {
+      return { host: DEFAULT_DOCKERHUB_OCI_HOST, baseUrl: this.registryBase(), isDefaultHub: true };
+    }
+    return this.resolveExtraRegistryTarget(trimmed);
+  }
+
   private async buildInspection(input: {
+    readonly target: ResolvedRegistryTarget;
     readonly ns: string;
     readonly repo: string;
     readonly ref: string;
@@ -442,12 +553,20 @@ export class OciClient {
       totalSizeBytes: sumManifestBytes(body),
       platforms,
       attestations: [...extractIndexAttestations(descriptors), ...referrers],
-      ...definedFields({ config }),
+      ...definedFields({
+        registry: input.target.isDefaultHub ? undefined : input.target.host,
+        config,
+      }),
     };
   }
 
   private async resolveConfigDigest(
-    input: { readonly ns: string; readonly repo: string; readonly options: InspectManifestOptions },
+    input: {
+      readonly target: ResolvedRegistryTarget;
+      readonly ns: string;
+      readonly repo: string;
+      readonly options: InspectManifestOptions;
+    },
     body: RawManifestBody,
     platforms: readonly OciPlatformEntry[]
   ): Promise<string | undefined> {
@@ -455,17 +574,18 @@ export class OciClient {
     if (body.config?.digest) return body.config.digest;
     const preferred = selectPreferredPlatform(platforms);
     if (!preferred) return undefined;
-    return this.fetchChildConfigDigest(input.ns, input.repo, preferred.digest);
+    return this.fetchChildConfigDigest(input.target, input.ns, input.repo, preferred.digest);
   }
 
   private async fetchChildConfigDigest(
+    target: ResolvedRegistryTarget,
     ns: string,
     repo: string,
     childDigest: string
   ): Promise<string | undefined> {
     try {
-      const url = OciEndpoints.manifestUrl(ns, repo, childDigest, this.registryBase());
-      const res = await this.ociRequestWithResilience({ ns, repo, url, method: 'GET' });
+      const url = OciEndpoints.manifestUrl(ns, repo, childDigest, target.baseUrl);
+      const res = await this.ociRequestWithResilience({ target, ns, repo, url, method: 'GET' });
       if (res.status < 200 || res.status >= 300) return undefined;
       const childBody = parseOciJson<RawManifestBody>(res.bodyText, 'child-manifest');
       return childBody.config?.digest;
@@ -475,12 +595,14 @@ export class OciClient {
   }
 
   private async fetchConfigBlobSummary(
+    target: ResolvedRegistryTarget,
     ns: string,
     repo: string,
     configDigest: string
   ): Promise<OciConfigSummary | undefined> {
-    const url = OciEndpoints.blobUrl(ns, repo, configDigest, this.registryBase());
+    const url = OciEndpoints.blobUrl(ns, repo, configDigest, target.baseUrl);
     const res = await this.ociRequestWithResilience({
+      target,
       ns,
       repo,
       url,
@@ -494,40 +616,92 @@ export class OciClient {
   }
 
   private async maybeFetchConfig(
-    input: { readonly ns: string; readonly repo: string; readonly options: InspectManifestOptions },
+    input: {
+      readonly target: ResolvedRegistryTarget;
+      readonly ns: string;
+      readonly repo: string;
+      readonly options: InspectManifestOptions;
+    },
     configDigest?: string
   ): Promise<OciConfigSummary | undefined> {
     if (input.options.includeConfig === false || !configDigest) return undefined;
     try {
-      return await this.fetchConfigBlobSummary(input.ns, input.repo, configDigest);
+      return await this.fetchConfigBlobSummary(input.target, input.ns, input.repo, configDigest);
     } catch {
       return undefined;
     }
   }
 
-  private parseReferrerList(bodyText: string): OciAttestationEntry[] {
+  private parseReferrerList(
+    bodyText: string,
+    source: 'referrers' | 'referrers-tag' = 'referrers'
+  ): OciAttestationEntry[] {
     const parsed = parseOciJson<{ readonly manifests?: readonly RawManifestDescriptor[] }>(
       bodyText,
-      'referrers'
+      source
     );
     return (parsed.manifests ?? [])
       .filter(hasDigest)
-      .map((desc) => toAttestationEntry(desc, 'referrers'));
+      .map((desc) => toAttestationEntry(desc, source));
+  }
+
+  private async fetchReferrersTagFallback(
+    target: ResolvedRegistryTarget,
+    ns: string,
+    repo: string,
+    digest: string
+  ): Promise<OciAttestationEntry[]> {
+    const tagRef = OciEndpoints.referrersTagFallback(digest);
+    const url = OciEndpoints.manifestUrl(ns, repo, tagRef, target.baseUrl);
+    const res = await this.ociRequestWithResilience({ target, ns, repo, url, method: 'GET' });
+    return res.status >= 200 && res.status < 300
+      ? this.parseReferrerList(res.bodyText, 'referrers-tag')
+      : [];
+  }
+
+  private shouldUseReferrerTagFallback(options: InspectManifestOptions, status: number): boolean {
+    return options.includeReferrerTagFallback !== false && REFERRERS_FALLBACK_STATUSES.has(status);
+  }
+
+  private shouldSkipReferrers(options: InspectManifestOptions, digest: string): boolean {
+    return options.includeReferrers === false || !digest.startsWith('sha256:');
+  }
+
+  private async resolveReferrersResponse(
+    input: {
+      readonly target: ResolvedRegistryTarget;
+      readonly ns: string;
+      readonly repo: string;
+      readonly options: InspectManifestOptions;
+    },
+    digest: string,
+    res: SafeFetchResult
+  ): Promise<OciAttestationEntry[]> {
+    if (res.status >= 200 && res.status < 300) return this.parseReferrerList(res.bodyText);
+    return this.shouldUseReferrerTagFallback(input.options, res.status)
+      ? this.fetchReferrersTagFallback(input.target, input.ns, input.repo, digest)
+      : [];
   }
 
   private async maybeFetchReferrers(
-    input: { readonly ns: string; readonly repo: string; readonly options: InspectManifestOptions },
+    input: {
+      readonly target: ResolvedRegistryTarget;
+      readonly ns: string;
+      readonly repo: string;
+      readonly options: InspectManifestOptions;
+    },
     digest: string
   ): Promise<OciAttestationEntry[]> {
-    if (input.options.includeReferrers === false || !digest.startsWith('sha256:')) return [];
-    const url = OciEndpoints.referrersUrl(input.ns, input.repo, digest, this.registryBase());
+    if (this.shouldSkipReferrers(input.options, digest)) return [];
+    const url = OciEndpoints.referrersUrl(input.ns, input.repo, digest, input.target.baseUrl);
     const res = await this.ociRequestWithResilience({
+      target: input.target,
       ns: input.ns,
       repo: input.repo,
       url,
       method: 'GET',
     });
-    return res.status >= 200 && res.status < 300 ? this.parseReferrerList(res.bodyText) : [];
+    return this.resolveReferrersResponse(input, digest, res);
   }
 
   private async fetchScopedToken(ns: string, repo: string, cacheKey: string): Promise<string> {
@@ -542,10 +716,55 @@ export class OciClient {
     return entry.token;
   }
 
-  private async ociFetchOnce(spec: OciRequestSpec): Promise<SafeFetchResult> {
-    const token = await this.getScopedToken(spec.ns, spec.repo);
+  private async fetchChallengeToken(
+    spec: OciRequestSpec,
+    wwwAuthenticate: string | null
+  ): Promise<string | undefined> {
+    const challenge = parseWwwAuthenticateBearer(wwwAuthenticate);
+    if (!challenge) return undefined;
+    const realmUrl = assertAllowedAuthRealm({
+      realmUrl: challenge.realm,
+      registryHost: spec.target.host,
+      ...definedFields({
+        extraAuthRealms: this.deps.extraAuthRealms,
+        allowLocalOrigin: this.deps.allowLocalOrigin,
+      }),
+    });
+    const tokenUrl = buildChallengeTokenUrl(challenge, `repository:${spec.ns}/${spec.repo}:pull`);
+    const extraHosts = [spec.target.host, realmUrl.hostname.toLowerCase()];
+    const res = await safeFetch(
+      tokenUrl,
+      { method: 'GET', headers: { accept: 'application/json', ...buildBasicHeader(this.account) } },
+      this.buildGuard('oci', extraHosts)
+    );
+    const entry = parseOciTokenResponse(res, this.nowMs());
+    this.tokenCache.set(this.tokenCacheKey(spec.target.host, spec.ns, spec.repo), entry);
+    return entry.token;
+  }
+
+  private async resolveRequestToken(spec: OciRequestSpec): Promise<string | undefined> {
+    if (spec.target.isDefaultHub) {
+      return this.getScopedToken(spec.ns, spec.repo);
+    }
+    return this.getFreshCachedToken(this.tokenCacheKey(spec.target.host, spec.ns, spec.repo));
+  }
+
+  private collectExtraAllowedHosts(spec: OciRequestSpec): readonly string[] | undefined {
+    if (spec.target.isDefaultHub) return undefined;
+    const hosts = [spec.target.host];
+    if (spec.purpose === 'oci-blob' && this.deps.extraBlobHosts) {
+      hosts.push(...this.deps.extraBlobHosts);
+    }
+    return hosts;
+  }
+
+  private async ociFetchOnce(
+    spec: OciRequestSpec,
+    explicitToken?: string
+  ): Promise<SafeFetchResult> {
+    const token = explicitToken ?? (await this.resolveRequestToken(spec));
     const guard: SsrfGuardOptions = {
-      ...this.buildGuard(spec.purpose ?? 'oci'),
+      ...this.buildGuard(spec.purpose ?? 'oci', this.collectExtraAllowedHosts(spec)),
       ...definedFields({ maxBodyBytes: spec.maxBodyBytes }),
     };
     const res = await safeFetch(
@@ -553,7 +772,7 @@ export class OciClient {
       {
         method: spec.method,
         headers: {
-          authorization: `Bearer ${token}`,
+          ...buildAuthHeaderMap(token),
           accept: spec.accept ?? OCI_ACCEPT_HEADER,
         },
       },
@@ -566,8 +785,12 @@ export class OciClient {
   private async ociFetchWithAuthRetry(spec: OciRequestSpec): Promise<SafeFetchResult> {
     const first = await this.ociFetchOnce(spec);
     if (first.status !== 401) return first;
-    this.tokenCache.delete(this.tokenCacheKey(spec.ns, spec.repo));
-    return this.ociFetchOnce(spec);
+    this.tokenCache.delete(this.tokenCacheKey(spec.target.host, spec.ns, spec.repo));
+    if (spec.target.isDefaultHub) {
+      return this.ociFetchOnce(spec);
+    }
+    const token = await this.fetchChallengeToken(spec, first.headers.get('www-authenticate'));
+    return token ? this.ociFetchOnce(spec, token) : first;
   }
 
   private async ociFetchWithRateLimitRetry(spec: OciRequestSpec): Promise<SafeFetchResult> {
@@ -604,13 +827,17 @@ export class OciClient {
     throw buildRegistryHttpError(res.status, refLabel);
   }
 
-  private buildGuard(purpose: 'oci' | 'oci-blob'): SsrfGuardOptions {
+  private buildGuard(
+    purpose: 'oci' | 'oci-blob',
+    extraAllowedHosts?: readonly string[]
+  ): SsrfGuardOptions {
     return {
       purpose,
       ...definedFields({
         offline: this.deps.offline,
         timeoutMs: this.deps.timeoutMs,
         allowLocalOrigin: this.deps.allowLocalOrigin,
+        extraAllowedHosts,
         dnsResolver: this.deps.dnsResolver,
         fetchFn: this.deps.fetchFn,
       }),

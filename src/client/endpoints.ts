@@ -105,4 +105,8 @@ export const OciEndpoints = {
     baseUrl = OCI_REGISTRY_BASE_URL
   ): string =>
     `${baseUrl}/v2/${enc(validateNamespace(ns))}/${enc(validateRepository(repo))}/referrers/${enc(validateDigest(digest))}`,
+  referrersTagFallback: (digest: string): string => {
+    const valid = validateDigest(digest);
+    return valid.replace(':', '-');
+  },
 } as const;

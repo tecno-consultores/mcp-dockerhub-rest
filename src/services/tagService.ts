@@ -92,6 +92,7 @@ export async function inspectOciManifest(
     readonly reference: string;
     readonly includeConfig?: boolean;
     readonly includeReferrers?: boolean;
+    readonly registry?: string;
   }
 ): Promise<OciManifestInspection> {
   const ns = validateNamespace(input.namespace);
@@ -105,6 +106,7 @@ export async function inspectOciManifest(
     definedFields({
       includeConfig: input.includeConfig,
       includeReferrers: input.includeReferrers,
+      registry: input.registry,
     })
   );
 }
@@ -125,23 +127,25 @@ export async function compareTags(
     readonly repository: string;
     readonly baseRef: string;
     readonly targetRef: string;
+    readonly registry?: string;
   }
 ) {
   const base = await inspectOciManifest(ctx, {
     namespace: input.namespace,
     repository: input.repository,
     reference: input.baseRef,
-    ...definedFields({ account: input.account }),
+    ...definedFields({ account: input.account, registry: input.registry }),
   });
   const target = await inspectOciManifest(ctx, {
     namespace: input.namespace,
     repository: input.repository,
     reference: input.targetRef,
-    ...definedFields({ account: input.account }),
+    ...definedFields({ account: input.account, registry: input.registry }),
   });
   const basePlatforms = platformKeys(base);
   const targetPlatforms = platformKeys(target);
   return {
+    ...definedFields({ registry: base.registry }),
     repository: base.repository,
     same_digest: base.digest !== '' && base.digest === target.digest,
     base: {
